@@ -166,8 +166,9 @@ function clashMessage(c, plate) {
 }
 
 // ---------- เตือนบิลน่าสงสัย (ยืนยันแล้วบันทึกได้) ----------
-// 1) site: โครงการเดียวกัน วันเดียวกัน เวลาเข้า-ออกทับกัน แต่ทะเบียนต่างกัน
-//    (กันเคสผู้รับเหมาเขียนทะเบียนผิด → บิลเดียวกันถูกกรอก 2 ครั้ง) — รถ 2 คันเข้าพร้อมกันได้จริง จึงแค่เตือน
+// (เดิมมี "site": โครงการเดียวกัน เวลาทับกัน ทะเบียนต่าง — เอาออก ธ.ค. 2569 เพราะรถหลายคันเข้าพร้อมกันเป็นเรื่องปกติ
+//  เคสบิลเดียวกันเขียนทะเบียนผิดยังจับได้ด้วยกฎ "bill" เลขบิลซ้ำ ทะเบียนต่าง)
+// 1) bill: เลขที่บิลซ้ำ ทะเบียนต่าง (โครงการเดียวกัน)
 // 2) gap:  ทะเบียนเดียวกัน คนละโครงการ ออกจากที่หนึ่งแล้วเข้าอีกที่ห่างกันไม่ถึง GAP_MIN นาที
 const GAP_MIN = 30;
 const TSQL = c => `lpad(split_part(${c}, ':', 1), 2, '0') || ':' || split_part(${c}, ':', 2)`;
@@ -183,15 +184,7 @@ async function findWarnings(client, projectId, plate, date, timeIn, timeOut, exc
   const cols = `w.id, w.bill_no AS "billNo", w.plate_no AS "plateNo", w.floor_zone AS zone, w.recorder,
       COALESCE(w.photo_bill_url, '') AS "billPhoto", p.name AS project,
       ${TSQL('w.time_in')} AS "timeIn", ${TSQL('w.time_out')} AS "timeOut"`;
-  const site = (await client.query(
-    `SELECT 'site' AS kind, ${cols}
-       FROM waste_records w LEFT JOIN projects p ON p.id = w.project_id
-      WHERE w.project_id = $1 AND w.record_date = $2 AND w.id <> $6
-        AND ${PLATE_SQL('w.plate_no')} <> $5
-        AND COALESCE(w.time_in, '') <> '' AND COALESCE(w.time_out, '') <> ''
-        AND ${TSQL('w.time_in')} < $4 AND $3 < ${TSQL('w.time_out')}
-      ORDER BY w.time_in LIMIT 5`, [projectId, date, a, b, p, excludeId || 0])).rows;
-  return site.concat(await moreWarnings(client, projectId, p, bill, date, a, b, excludeId, cols, site));
+  return moreWarnings(client, projectId, p, bill, date, a, b, excludeId, cols, []);
 }
 async function moreWarnings(client, projectId, p, bill, date, a, b, excludeId, cols, site) {
   let gap = [];
@@ -505,21 +498,16 @@ async function WASTE_suspectBills() {
       'npo', n${c}.npo_no)`;
   const filled = c => `COALESCE(${c}.time_in, '') <> '' AND COALESCE(${c}.time_out, '') <> ''`;
   const r = await sitePool.query(
-    `SELECT CASE WHEN a.project_id = b.project_id THEN 'site' ELSE 'gap' END AS kind,
+    `SELECT 'gap' AS kind,
             TO_CHAR(a.record_date, 'DD/MM/YYYY') AS date, ${side('a')} AS a, ${side('b')} AS b
        FROM waste_records a
        JOIN waste_records b ON b.record_date = a.record_date AND b.id > a.id
        LEFT JOIN projects pa ON pa.id = a.project_id LEFT JOIN projects pb ON pb.id = b.project_id
        LEFT JOIN npo_reports na ON na.id = a.npo_id LEFT JOIN npo_reports nb ON nb.id = b.npo_id
       WHERE ${filled('a')} AND ${filled('b')}
-        AND (
-          (a.project_id = b.project_id AND ${PLATE_SQL('a.plate_no')} <> ${PLATE_SQL('b.plate_no')}
-            AND ${T('a', 'time_in')} < ${T('b', 'time_out')} AND ${T('b', 'time_in')} < ${T('a', 'time_out')})
-          OR
-          (a.project_id <> b.project_id AND ${PLATE_SQL('a.plate_no')} = ${PLATE_SQL('b.plate_no')}
-            AND ((${M('a', 'time_out')} <= ${M('b', 'time_in')} AND ${M('b', 'time_in')} - ${M('a', 'time_out')} < ${GAP_MIN})
-              OR (${M('b', 'time_out')} <= ${M('a', 'time_in')} AND ${M('a', 'time_in')} - ${M('b', 'time_out')} < ${GAP_MIN})))
-        )
+        AND a.project_id <> b.project_id AND ${PLATE_SQL('a.plate_no')} = ${PLATE_SQL('b.plate_no')}
+        AND ((${M('a', 'time_out')} <= ${M('b', 'time_in')} AND ${M('b', 'time_in')} - ${M('a', 'time_out')} < ${GAP_MIN})
+          OR (${M('b', 'time_out')} <= ${M('a', 'time_in')} AND ${M('a', 'time_in')} - ${M('b', 'time_out')} < ${GAP_MIN}))
       ORDER BY a.record_date DESC, ${T('a', 'time_in')} LIMIT 300`);
   // เลขที่บิลเดียวกัน โครงการเดียวกัน ทะเบียนต่างกัน (ข้ามวันได้)
   const rb = await sitePool.query(
