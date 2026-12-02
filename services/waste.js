@@ -177,7 +177,26 @@ const MSQL = c => `(CASE WHEN ${c} ~ '^\\d{1,2}[:.]\\d{2}'
   THEN split_part(replace(${c}, '.', ':'), ':', 1)::int * 60 + left(split_part(replace(${c}, '.', ':'), ':', 2), 2)::int END)`;
 const toMin = t => { const m = hhmm(t).match(/^(\d{2}):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : null; };
 
+// 4) short: รถอยู่ในไซต์ (ออก − เข้า) สั้นกว่าที่ตั้งไว้ — ลงขยะไม่ทัน น่าจะกรอกเวลาผิด (admin ตั้งนาทีได้)
+const MIN_STAY_DEFAULT = 10;
+async function getMinStay(db) {
+  try {
+    const r = await (db || sitePool).query("SELECT value FROM app_settings WHERE key = 'waste_min_stay'");
+    const v = r.rows[0] ? parseInt(r.rows[0].value, 10) : MIN_STAY_DEFAULT;
+    return Number.isFinite(v) && v >= 0 ? v : MIN_STAY_DEFAULT;
+  } catch (e) { return MIN_STAY_DEFAULT; } // ยังไม่ได้ migrate
+}
+
 async function findWarnings(client, projectId, plate, date, timeIn, timeOut, excludeId, bill) {
+  const list = await findWarningsOther(client, projectId, plate, date, timeIn, timeOut, excludeId, bill);
+  const ia = toMin(timeIn), ob = toMin(timeOut);
+  if (ia != null && ob != null && ob > ia) {
+    const min = await getMinStay(client), stay = ob - ia;
+    if (min > 0 && stay < min) list.unshift({ kind: 'short', id: 0, stay, min, timeIn: hhmm(timeIn), timeOut: hhmm(timeOut) });
+  }
+  return list;
+}
+async function findWarningsOther(client, projectId, plate, date, timeIn, timeOut, excludeId, bill) {
   const p = normPlate(plate), a = hhmm(timeIn), b = hhmm(timeOut);
   if (!date || !a || !b) return moreWarnings(client, projectId, p, bill, date, null, null, excludeId,
     `w.id, w.bill_no AS "billNo", w.plate_no AS "plateNo", w.floor_zone AS zone, w.recorder,
@@ -214,7 +233,7 @@ async function moreWarnings(client, projectId, p, bill, date, a, b, excludeId, c
   return dupBill.concat(gap);
 }
 function warningSummary(list) {
-  return list.map(w => ({ site: 'เวลาทับกับ', bill: 'เลขบิลเดียวกับ', same: `ไซต์เดียวกัน วนกลับไม่ถึง ${GAP_MIN} นาที:` }[w.kind] || `ทะเบียนเดียวกันห่างไม่ถึง ${GAP_MIN} นาที:`) +
+  return list.map(w => w.kind === 'short' ? `อยู่ในไซต์แค่ ${w.stay} นาที (${w.timeIn}–${w.timeOut}) น้อยกว่า ${w.min} นาที` : ({ site: 'เวลาทับกับ', bill: 'เลขบิลเดียวกับ', same: `ไซต์เดียวกัน วนกลับไม่ถึง ${GAP_MIN} นาที:` }[w.kind] || `ทะเบียนเดียวกันห่างไม่ถึง ${GAP_MIN} นาที:`) +
     ` บิล ${w.billNo || '-'} ทะเบียน ${w.plateNo || '-'} ${w.timeIn}–${w.timeOut} (${w.project || '-'})`).join(' | ').slice(0, 1000);
 }
 
@@ -523,7 +542,48 @@ async function WASTE_suspectBills() {
       ORDER BY a.record_date DESC LIMIT 300`);
   const key = x => Math.min(x.a.id, x.b.id) + '_' + Math.max(x.a.id, x.b.id);
   const seen = new Set(rb.rows.map(key));
-  return rb.rows.concat(r.rows.filter(x => !seen.has(key(x))));
+  // อยู่ในไซต์สั้นกว่าที่ตั้งไว้ (เที่ยวเดียว ไม่มีคู่ → b = null)
+  const min = await getMinStay();
+  const rs = min > 0 ? (await sitePool.query(
+    `SELECT 'short' AS kind, TO_CHAR(a.record_date, 'DD/MM/YYYY') AS date, ${side('a')} AS a, NULL AS b,
+            ${M('a', 'time_out')} - ${M('a', 'time_in')} AS stay, $1::int AS min
+       FROM waste_records a LEFT JOIN projects pa ON pa.id = a.project_id LEFT JOIN npo_reports na ON na.id = a.npo_id
+      WHERE ${filled('a')} AND ${M('a', 'time_out')} > ${M('a', 'time_in')} AND ${M('a', 'time_out')} - ${M('a', 'time_in')} < $1
+      ORDER BY a.record_date DESC, ${T('a', 'time_in')} LIMIT 300`, [min])).rows : [];
+  return rb.rows.concat(r.rows.filter(x => !seen.has(key(x)))).concat(rs);
+}
+
+// ---------- ตั้งค่า + สถิติเวลาอยู่ในไซต์ (admin) ----------
+async function WASTE_getSettings() {
+  requireAdminCtx(this);
+  return { minStay: await getMinStay() };
+}
+async function WASTE_saveSettings(d) {
+  requireAdminCtx(this);
+  const v = parseInt(d && d.minStay, 10);
+  if (!Number.isFinite(v) || v < 0 || v > 240) throw new UserError('กรุณาใส่จำนวนนาที 0–240 (0 = ไม่เตือน)');
+  await sitePool.query(
+    `INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES ('waste_min_stay', $1, NOW(), $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(), updated_by = EXCLUDED.updated_by`,
+    [String(v), userName(this)]);
+  return { success: true, minStay: v };
+}
+// เวลาอยู่ในไซต์ (นาที) แยกไซต์ × ประเภทรถ — ไว้ดูว่าปกติใช้กี่นาที แล้วค่อยปรับเกณฑ์เตือน
+async function WASTE_stayStats(opts) {
+  requireAdminCtx(this);
+  const o = opts || {}, params = [];
+  let where = `COALESCE(w.time_in, '') <> '' AND COALESCE(w.time_out, '') <> ''
+    AND ${MSQL('w.time_out')} > ${MSQL('w.time_in')}`;
+  if (/^\d{4}-\d{2}$/.test(str(o.month))) { params.push(o.month); where += ` AND TO_CHAR(w.record_date, 'YYYY-MM') = $${params.length}`; }
+  const st = `(${MSQL('w.time_out')} - ${MSQL('w.time_in')})`;
+  const r = await sitePool.query(
+    `SELECT p.name AS project, w.truck_type AS truck, COUNT(*)::int AS n,
+            ROUND(AVG(${st}))::int AS avg, MIN(${st})::int AS min,
+            (PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${st}))::int AS median, MAX(${st})::int AS max
+       FROM waste_records w LEFT JOIN projects p ON p.id = w.project_id
+      WHERE ${where}
+      GROUP BY p.name, w.truck_type ORDER BY p.name, w.truck_type`, params);
+  return { rows: r.rows, minStay: await getMinStay() };
 }
 
 async function WASTE_listDeleted(opts) {
@@ -950,9 +1010,12 @@ async function WASTE_poTrips(npoId) {
     `SELECT id, TO_CHAR(record_date, 'DD/MM/YYYY') AS date, floor_zone AS location, time_in AS "timeIn", time_out AS "timeOut",
             bill_no AS "billNo", plate_no AS "plateNo", recorder, COALESCE(created_by, '') AS "createdBy", cost::float AS cost,
             photo_front_url AS p1, photo_waste_url AS p2, photo_canvas_url AS p3, photo_bill_url AS p4,
-            COALESCE(warn_detail, '') AS "warnDetail", COALESCE(warn_confirmed_by, '') AS "warnBy"
+            COALESCE(warn_detail, '') AS "warnDetail", COALESCE(warn_confirmed_by, '') AS "warnBy",
+            ${MSQL('time_out')} - ${MSQL('time_in')} AS stay
        FROM waste_records WHERE npo_id = $1 ORDER BY record_date, time_in, id`, [id]);
-  return { po: { id: h.id, npoNo: h.npo_no, truckType: h.truck_type, quota: h.trip_quota, used: h.used, status: h.status, project: h.project },
+  const isAdmin = !!(this && this.user && this.user.role === 'admin');
+  if (!isAdmin) r.rows.forEach(x => delete x.stay); // เวลาอยู่ในไซต์ — ดูได้เฉพาะ admin
+  return { isAdmin, minStay: isAdmin ? await getMinStay() : null, po: { id: h.id, npoNo: h.npo_no, truckType: h.truck_type, quota: h.trip_quota, used: h.used, status: h.status, project: h.project },
     rows: r.rows, total: r.rows.reduce((s, x) => s + x.cost, 0) };
 }
 
@@ -1106,6 +1169,7 @@ module.exports = {
     WASTE_getProjects, WASTE_saveNewProject, WASTE_saveData, WASTE_getDashboardData,
     WASTE_listRecords, WASTE_getRecord, WASTE_updateRecord, WASTE_deleteRecord,
     WASTE_listDeleted, WASTE_restoreRecord, WASTE_timeConflicts, WASTE_suspectBills,
+    WASTE_getSettings, WASTE_saveSettings, WASTE_stayStats,
     WASTE_truckTypes, WASTE_adminTruckTypes, WASTE_saveTruckType,
     WASTE_npoOptions, WASTE_npoPending, WASTE_npoPreview, WASTE_npoCreate,
     WASTE_npoList, WASTE_npoCancel, WASTE_npoPdf,

@@ -130,3 +130,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS npo_reports_no_active_uq ON npo_reports (npo_n
 DROP INDEX IF EXISTS npo_reports_no_uq;
 CREATE INDEX IF NOT EXISTS npo_reports_open_idx ON npo_reports (project_id, truck_type, id) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS waste_records_npo_idx ON waste_records (npo_id);
+
+-- ค่าตั้งค่าที่ admin แก้เองได้ในระบบ (ธ.ค. 2569)
+CREATE TABLE IF NOT EXISTS app_settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT
+);
+-- เตือนเมื่อรถอยู่ในไซต์ (เวลาออก − เวลาเข้า) น้อยกว่ากี่นาที
+INSERT INTO app_settings (key, value) VALUES ('waste_min_stay', '10') ON CONFLICT (key) DO NOTHING;

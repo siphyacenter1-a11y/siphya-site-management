@@ -101,7 +101,7 @@
     <div class="card-title"><span class="badge">3</span> <span id="rvTitle">ตรวจข้อมูล</span></div>
     <div id="rvHead" class="preview-head"></div>
     <div class="table-wrap"><table>
-      <thead><tr><th>#</th><th>วันที่</th><th>ชั้น/โซน</th><th>เข้า</th><th>ออก</th><th>เลขที่บิล</th><th>ทะเบียน</th><th>ผู้บันทึก</th><th>ราคา</th><th>รูป</th></tr></thead>
+      <thead><tr><th>#</th><th>วันที่</th><th>ชั้น/โซน</th><th>เข้า</th><th>ออก</th><th class="stay-col" style="display:none" title="เวลาออก − เวลาเข้า (เห็นเฉพาะ admin)">อยู่ในไซต์</th><th>เลขที่บิล</th><th>ทะเบียน</th><th>ผู้บันทึก</th><th>ราคา</th><th>รูป</th></tr></thead>
       <tbody id="rvList"></tbody>
     </table></div>
     <div class="actions" id="rvActions"></div>
@@ -210,6 +210,13 @@
     $('rvList').innerHTML = ''; $('rvActions').innerHTML = ''; $('rvHead').innerHTML = '';
     run().withSuccessHandler(function (d) {
       var po = d.po, open = po.status === 'open', full = po.used >= po.quota;
+      document.querySelectorAll('.stay-col').forEach(function (e) { e.style.display = d.isAdmin ? '' : 'none'; });
+      var cols = d.isAdmin ? 11 : 10;
+      var stayTd = function (x) {
+        if (!d.isAdmin) return '';
+        var short = x.stay != null && d.minStay > 0 && x.stay < d.minStay;
+        return '<td' + (short ? ' style="color:#c53030;font-weight:700" title="น้อยกว่า ' + d.minStay + ' นาที"' : '') + '>' + (x.stay == null ? '-' : x.stay + ' น.') + '</td>';
+      };
       $('rvTitle').textContent = 'ตรวจข้อมูล PO ' + po.npoNo + ' · ' + po.truckType;
       var warns = d.rows.filter(function (x) { return x.warnDetail; }).length;
       $('rvHead').innerHTML = '<b>' + esc(po.project) + '</b><br>' + po.used + '/' + po.quota + ' เที่ยว · รวม <b>' + money(d.total) + ' บาท</b>' +
@@ -220,10 +227,10 @@
           return u ? '<a class="thumb" href="' + esc(u) + '" target="_blank" title="' + ['หน้ารถ', 'ขยะบนรถ', 'ก่อนคลุมผ้า', 'บิล'][k] + '"><img src="' + esc(u) + '" loading="lazy"></a>' : '';
         }).join('');
         return '<tr class="' + (x.warnDetail ? 'warn-row' : '') + '"><td>' + (i + 1) + '</td><td>' + esc(x.date) + '</td><td>' + esc(x.location) + '</td><td>' + esc(x.timeIn) +
-          '</td><td>' + esc(x.timeOut) + '</td><td><b>' + esc(x.billNo) + '</b></td><td>' + esc(x.plateNo) + '</td><td>' + esc(x.recorder) +
+          '</td><td>' + esc(x.timeOut) + '</td>' + stayTd(x) + '<td><b>' + esc(x.billNo) + '</b></td><td>' + esc(x.plateNo) + '</td><td>' + esc(x.recorder) +
           (x.createdBy ? '<div class="muted">' + esc(x.createdBy) + '</div>' : '') + '</td><td>' + money(x.cost) + '</td><td>' + th + '</td></tr>' +
-          (x.warnDetail ? '<tr class="po-note"><td colspan="10"><span class="warn-tag">⚠️ ยืนยันโดย ' + esc(x.warnBy) + '</span> ' + esc(x.warnDetail) + '</td></tr>' : '');
-      }).join('') : '<tr><td colspan="10" class="empty">ยังไม่มีเที่ยวใน PO นี้</td></tr>';
+          (x.warnDetail ? '<tr class="po-note"><td colspan="' + cols + '"><span class="warn-tag">⚠️ ยืนยันโดย ' + esc(x.warnBy) + '</span> ' + esc(x.warnDetail) + '</td></tr>' : '');
+      }).join('') : '<tr><td colspan="' + cols + '" class="empty">ยังไม่มีเที่ยวใน PO นี้</td></tr>';
       $('rvActions').innerHTML = open
         ? (full ? '<button class="btn btn-main" onclick="issuePo(' + po.id + ',false)">ตรวจแล้ว — ออก PDF</button>'
                 : (po.used ? '<button class="btn btn-line" onclick="issuePo(' + po.id + ',true)">ปิด PO ก่อนครบ แล้วออก PDF</button> <span class="muted">PO ยังไม่ครบ (' + po.used + '/' + po.quota + ')</span>' : ''))

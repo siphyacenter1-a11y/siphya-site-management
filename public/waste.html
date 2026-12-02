@@ -426,6 +426,20 @@
 
   <!-- TAB: รถซ้ำเวลา (admin) -->
   <div id="tabClash" class="tab-content">
+    <div class="card" id="stayCard" style="margin-bottom:18px">
+      <div style="font-weight:800;font-size:15px;margin-bottom:8px">⏱ เวลารถอยู่ในไซต์ (เวลาออก − เวลาเข้า) <span style="font-size:12px;color:#718096;font-weight:400">· เห็นเฉพาะ admin</span></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px">
+        เตือนหน้างานเมื่ออยู่ในไซต์น้อยกว่า
+        <input type="number" id="minStay" min="0" max="240" style="width:80px;padding:6px 8px;border:1px solid #cbd5e0;border-radius:8px"> นาที
+        <button type="button" class="btn-action" onclick="saveMinStay()">บันทึก</button>
+        <span id="minStayMsg" style="font-size:12px"></span>
+        <span style="flex:1"></span>
+        ดูเดือน <input type="month" id="stayMonth" onchange="loadStayStats()" style="padding:5px 8px;border:1px solid #cbd5e0;border-radius:8px">
+      </div>
+      <div style="font-size:12px;color:#718096;margin:6px 0 10px">0 = ไม่เตือน · หน้างานยังกดยืนยันแล้วบันทึกได้ · ดูตารางด้านล่างว่าปกติแต่ละไซต์ใช้กี่นาที แล้วค่อยปรับเกณฑ์</div>
+      <div style="overflow-x:auto"><table><thead><tr><th>โครงการ</th><th>ประเภทรถ</th><th>จำนวนเที่ยว</th><th>เร็วสุด</th><th>กลาง (median)</th><th>เฉลี่ย</th><th>นานสุด</th></tr></thead>
+        <tbody id="stayStats"><tr><td colspan="7" style="text-align:center;color:#718096">กำลังโหลด...</td></tr></tbody></table></div>
+    </div>
     <div class="card" style="font-size:13px;color:#4a5568;line-height:1.6">
       รถทะเบียนเดียวกัน วันเดียวกัน ช่วงเวลาเข้า–ออกทับกัน (รถคันเดียวอยู่ 2 ที่พร้อมกันไม่ได้) ·
       ทะเบียนเทียบแบบไม่สนช่องว่าง/ขีด · "บัญชีที่กรอก" = ชื่อที่ login ตอนกดบันทึก ·
@@ -438,6 +452,7 @@
       (1) เลขที่บิลเดียวกัน โครงการเดียวกัน แต่ทะเบียนต่างกัน (ข้ามวันก็เตือน) — อาจเป็นบิลเดียวกันที่เขียนทะเบียนผิด ·
       (2) ทะเบียนเดียวกัน คนละโครงการ ออกจากที่หนึ่งแล้วเข้าอีกที่ห่างไม่ถึง 30 นาที ·
       (3) ทะเบียนเดียวกัน ไซต์เดียวกัน รอบถัดไปเข้าหลังรอบก่อนออกไม่ถึง 30 นาที (วนกลับเร็วผิดปกติ) ·
+      (4) รถอยู่ในไซต์ (ออก − เข้า) น้อยกว่าเกณฑ์ที่ตั้งไว้ด้านบน ·
       ตอนกรอกระบบให้ดูรูปบิลเทียบกันและกดยืนยันก่อน "ยืนยันว่าไม่ซ้ำ" = ชื่อบัญชีที่กดยืนยัน (ว่าง = บันทึกก่อนมีระบบเตือน)
     </div>
     <div id="suspectList"><div class="card" style="text-align:center;color:#718096;">กำลังโหลด...</div></div>
@@ -731,7 +746,7 @@ function switchTab(tab) {
   });
   if (tab === 'dash') loadDashboardData();
   if (tab === 'edit') { fillEditProjects(); loadRecordList(); }
-  if (tab === 'clash') { loadClashes(); loadSuspects(); }
+  if (tab === 'clash') { loadClashes(); loadSuspects(); loadStayStats(); }
 }
 
 // ================= แก้ไข / ลบรายการ =================
@@ -843,6 +858,9 @@ function showWarnModal(warnings) {
       bill: $('billNo').value, plate: $('plateNo').value, tin: $('timeIn').value, tout: $('time').value
     };
     const items = warnings.map(function(w) {
+      if (w.kind === 'short') return '<div style="border:1px solid #f5c6cb;background:#fff5f5;border-radius:10px;padding:10px;margin-bottom:10px">' +
+        '<div style="font-weight:700;color:#c53030;margin-bottom:6px">⏱ รถอยู่ในไซต์แค่ ' + w.stay + ' นาที (' + escapeHtml(w.timeIn) + '–' + escapeHtml(w.timeOut) + ')</div>' +
+        '<div style="font-size:13px;color:#4a5568">น้อยกว่า ' + w.min + ' นาที — ลงขยะไม่น่าทัน อาจกรอกเวลาเข้า/ออกผิด กรุณาเทียบกับเวลาในรูป timestamp อีกครั้ง ถ้าถูกต้องแล้วกดยืนยันได้</div></div>';
       const why = {
         site: 'โครงการเดียวกัน เวลาทับกัน แต่ทะเบียนต่างกัน — อาจเป็นบิลเดียวกันที่เขียนทะเบียนผิด',
         bill: 'เลขที่บิลนี้เคยบันทึกแล้วในโครงการนี้ แต่ทะเบียนต่างกัน — น่าจะเป็นบิลเดียวกันกรอกซ้ำ',
@@ -865,11 +883,11 @@ function showWarnModal(warnings) {
     ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:20px 10px';
     ov.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:760px;width:100%;padding:16px">' +
       '<div style="font-size:17px;font-weight:800;margin-bottom:6px">ตรวจบิลก่อนบันทึก</div>' +
-      '<div style="font-size:13px;color:#4a5568;margin-bottom:12px">เทียบรูปบิลทั้ง 2 ใบ ถ้าเป็นบิลเดียวกัน ให้กดกลับไปแก้ ถ้าเป็นรถคนละเที่ยวจริง ให้กดยืนยัน (ระบบจะเก็บชื่อผู้ยืนยันไว้)</div>' +
+      '<div style="font-size:13px;color:#4a5568;margin-bottom:12px">เทียบรูปบิลทั้ง 2 ใบ ถ้าเป็นบิลเดียวกันหรือกรอกผิด ให้กดกลับไปแก้ ถ้าข้อมูลถูกต้องแล้ว ให้กดยืนยัน (ระบบจะเก็บชื่อผู้ยืนยันไว้)</div>' +
       items +
       '<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px">' +
         '<button type="button" id="warnBack" class="btn-action" style="padding:10px 16px">← กลับไปแก้</button>' +
-        '<button type="button" id="warnOk" class="btn-action danger" style="padding:10px 16px">ยืนยันว่าเป็นคนละเที่ยว บันทึกต่อ</button>' +
+        '<button type="button" id="warnOk" class="btn-action danger" style="padding:10px 16px">ยืนยันว่าข้อมูลถูกต้อง บันทึกต่อ</button>' +
       '</div></div>';
     document.body.appendChild(ov);
     const done = v => { ov.remove(); resolve(v); };
@@ -878,13 +896,37 @@ function showWarnModal(warnings) {
   });
 }
 
+// ================= เวลาอยู่ในไซต์ (admin) =================
+function loadStayStats() {
+  const tb = $('stayStats');
+  google.script.run
+    .withSuccessHandler(function(d) {
+      if (document.activeElement !== $('minStay')) $('minStay').value = d.minStay;
+      if (!d.rows.length) { tb.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#718096">ยังไม่มีข้อมูลเวลาเข้า-ออก</td></tr>'; return; }
+      const m = v => v == null ? '-' : v + ' นาที';
+      const hi = v => v != null && d.minStay > 0 && v < d.minStay ? ' style="color:#c53030;font-weight:700"' : '';
+      tb.innerHTML = d.rows.map(r => '<tr><td>' + escapeHtml(r.project || '-') + '</td><td>' + escapeHtml(r.truck || '-') + '</td><td>' + r.n +
+        '</td><td' + hi(r.min) + '>' + m(r.min) + '</td><td><b>' + m(r.median) + '</b></td><td>' + m(r.avg) + '</td><td>' + m(r.max) + '</td></tr>').join('');
+    })
+    .withFailureHandler(function(err) { tb.innerHTML = '<tr><td colspan="7" style="color:#e53e3e">โหลดไม่สำเร็จ: ' + escapeHtml(err.message) + '</td></tr>'; })
+    .WASTE_stayStats({ month: $('stayMonth').value });
+}
+function saveMinStay() {
+  const msg = $('minStayMsg');
+  msg.textContent = 'กำลังบันทึก...'; msg.style.color = '#718096';
+  google.script.run
+    .withSuccessHandler(function(r) { msg.textContent = '✔ บันทึกแล้ว (' + r.minStay + ' นาที)'; msg.style.color = '#2d6a4f'; loadStayStats(); loadSuspects(); })
+    .withFailureHandler(function(err) { msg.textContent = err.message; msg.style.color = '#e53e3e'; })
+    .WASTE_saveSettings({ minStay: $('minStay').value });
+}
+
 // ================= บิลน่าสงสัย (admin) =================
 function loadSuspects() {
   const box = $('suspectList');
   google.script.run
     .withSuccessHandler(function(rows) {
       const btn = $('tabClashBtn');
-      const n = rows.filter(r => !r.a.confirmedBy && !r.b.confirmedBy).length;
+      const n = rows.filter(r => !r.a.confirmedBy && !(r.b && r.b.confirmedBy)).length;
       if (n) { btn.style.borderColor = '#e53e3e'; }
       if (!rows.length) { box.innerHTML = '<div class="card" style="text-align:center;color:#2d6a4f;">✅ ไม่พบบิลน่าสงสัย</div>'; return; }
       const side = (x, tag) => '<tr><td style="font-weight:700;color:#c53030">' + tag + '</td>' +
@@ -897,6 +939,10 @@ function loadSuspects() {
         '<td>' + (x.npo ? '<span class="lock-tag">🔒 NPO ' + escapeHtml(x.npo) + '</span>' :
           '<button type="button" class="btn-action" onclick="startEdit(' + x.id + ')">✎ แก้ไข</button>') + '</td></tr>';
       box.innerHTML = rows.map(r => {
+        if (r.kind === 'short') return '<div class="dash-group-box"><div class="dash-group-header"><div>⏱ ' + escapeHtml(r.a.project || '-') + ' · ' + escapeHtml(r.date) + '</div>' +
+          '<div style="font-size:11px;background:#feebc8;color:#9c4221;padding:3px 8px;border-radius:12px;">อยู่ในไซต์แค่ ' + r.stay + ' นาที (เกณฑ์ ' + r.min + ')</div></div>' +
+          '<div style="overflow-x:auto"><table><thead><tr><th></th><th>โครงการ / โซน</th><th>เวลา</th><th>บิล / ทะเบียน</th>' +
+          '<th>ผู้บันทึก / บัญชี</th><th>ยืนยันว่าถูกต้อง</th><th></th></tr></thead><tbody>' + side(r.a, '') + '</tbody></table></div></div>';
         const label = { site: 'โครงการเดียวกัน เวลาทับกัน', bill: 'เลขที่บิลซ้ำ ทะเบียนต่างกัน', gap: 'ทะเบียนเดียวกัน ข้ามไซต์ ห่างไม่ถึง 30 นาที', same: 'ทะเบียนเดียวกัน ไซต์เดียวกัน วนกลับไม่ถึง 30 นาที' }[r.kind] || '';
         const title = (r.kind === 'gap' || r.kind === 'same') ? '🚛 ทะเบียน ' + escapeHtml(r.a.plateNo || '-') : '🏗 ' + escapeHtml(r.a.project || '-');
         return '<div class="dash-group-box"><div class="dash-group-header"><div>' + title + ' · ' + escapeHtml(r.date) + '</div>' +
