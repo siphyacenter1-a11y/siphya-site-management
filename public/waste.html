@@ -52,6 +52,17 @@
     .po-sel.warn { background: #fff6e8; border-color: #dd6b20; color: #7a4a06; }
     .po-sel button { background: #fff; border: 1.5px solid #2d6a4f; color: #2d6a4f; border-radius: 8px; padding: 6px 12px; font-weight: 700; cursor: pointer; font: inherit; font-weight: 700; white-space: nowrap; }
     #tabForm.no-po #form, #tabForm.no-po #draftBanner { display: none !important; }
+    .kpi-card.mini { background: #fff; color: #1e3a29; border: 1px solid #dce1d8; }
+    .kpi-card.mini .kpi-val { font-size: 20px; }
+    .kpi-card.mini.warn .kpi-val { color: #b45309; } .kpi-card.mini.full .kpi-val { color: #c53030; } .kpi-card.mini.sus .kpi-val { color: #6b46c1; }
+    .trip-chart { display: flex; align-items: flex-end; gap: 3px; height: 130px; padding-top: 16px; overflow-x: auto; }
+    .trip-chart .b { flex: 1 0 14px; min-width: 14px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+    .trip-chart .b .v { font-size: 10px; color: #4a5568; margin-bottom: 2px; }
+    .trip-chart .b .bar { width: 100%; background: #2d6a4f; border-radius: 3px 3px 0 0; min-height: 2px; }
+    .trip-chart .b .l { font-size: 9.5px; color: #8c9689; margin-top: 3px; white-space: nowrap; }
+    .po-tbl tr.pick { cursor: pointer; } .po-tbl tr.pick:hover td { background: #f3f8f4; } .po-tbl tr.sel td { background: #e6f4ea; }
+    .po-chip { display: flex; align-items: center; gap: 10px; background: #e6f4ea; border: 1px solid #2d6a4f; color: #1e3a29; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; font-size: 13.5px; }
+    .po-chip button { background: #fff; border: 1px solid #2d6a4f; color: #2d6a4f; border-radius: 8px; padding: 3px 10px; cursor: pointer; font: inherit; font-weight: 700; }
     .po-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
     .po-tbl th { text-align: left; font-size: 12px; color: #2d6a4f; padding: 6px 8px; background: #f0f4ee; }
     .po-tbl td { padding: 7px 8px; border-top: 1px solid #edf0eb; vertical-align: middle; }
@@ -438,7 +449,7 @@
       <div class="row">
         <div class="col form-group" style="margin:0;">
           <label>🔍 กรองตามโครงการ:</label>
-          <select id="filterProject" onchange="filterDashboard()">
+          <select id="filterProject" onchange="dashPoFilter=''; filterDashboard()">
             <option value="">-- แสดงทั้งหมด --</option>
           </select>
         </div>
@@ -464,7 +475,18 @@
       </div>
     </div>
 
+    <div class="kpi-row" id="kpiRow2" style="display:none">
+      <div class="kpi-card mini"><div class="kpi-title">🧾 PO เปิดอยู่</div><div class="kpi-val" id="kpiPoOpen">0</div></div>
+      <div class="kpi-card mini warn"><div class="kpi-title">⚠️ PO ใกล้ครบ</div><div class="kpi-val" id="kpiPoWarn">0</div></div>
+      <div class="kpi-card mini full"><div class="kpi-title">📄 ครบ รอออก PDF</div><div class="kpi-val" id="kpiPoFull">0</div></div>
+      <div class="kpi-card mini sus"><div class="kpi-title">🔎 บิลน่าสงสัย</div><div class="kpi-val" id="kpiSus">0</div></div>
+    </div>
+    <div class="card" id="tripChartCard" style="display:none">
+      <div style="font-weight:700;color:#1e3a29;margin-bottom:8px" id="tripChartTitle">🚛 จำนวนเที่ยว</div>
+      <div class="trip-chart" id="tripChart"></div>
+    </div>
     <div id="poDash"></div>
+    <div id="poFilterChip" class="po-chip" style="display:none"></div>
     <div style="font-size:12px;color:#718096;margin:0 0 8px 4px">🧾 = กดเลขที่บิลเพื่อดูรูปบิล</div>
     <div id="dashListContainer">
       <div class="card" style="text-align:center; color:#718096;">กำลังโหลดข้อมูล...</div>
@@ -1499,29 +1521,75 @@ $('pkOpen').addEventListener('click', function() {
 $('tabForm').classList.add('no-po');
 loadPoPicker();
 
+let dashPoFilter = '';
+function money0(n) { return Math.round(Number(n) || 0).toLocaleString('th-TH'); }
 function loadPoDash(proj) {
   const box = $('poDash');
   if (!box) return;
   google.script.run.withSuccessHandler(function(r) {
     const rows = r.rows || [];
+    const open = rows.filter(x => x.status === 'open');
+    $('kpiRow2').style.display = '';
+    $('kpiPoOpen').textContent = open.filter(x => !x.full).length + ' ใบ';
+    $('kpiPoWarn').textContent = open.filter(x => x.warn && !x.full).length + ' ใบ';
+    $('kpiPoFull').textContent = open.filter(x => x.full).length + ' ใบ';
     if (!rows.length) { box.innerHTML = ''; return; }
-    box.innerHTML = '<div class="card"><div style="font-weight:700;color:#1e3a29;margin-bottom:8px">🧾 PO ' + (proj ? 'ของ ' + escapeHtml(proj) : 'ทุกโครงการ') + '</div>' +
+    box.innerHTML = '<div class="card"><div style="font-weight:700;color:#1e3a29;margin-bottom:4px">🧾 PO ' + (proj ? 'ของ ' + escapeHtml(proj) : 'ทุกโครงการ') + '</div>' +
+      '<div style="font-size:12px;color:#718096;margin-bottom:8px">กดที่แถว PO เพื่อดูเฉพาะเที่ยวใน PO นั้น · มูลค่า = จำนวนเที่ยวตาม PO × ราคาต่อเที่ยว</div>' +
       '<div style="overflow-x:auto"><table class="po-tbl"><thead><tr>' + (proj ? '' : '<th>โครงการ</th>') +
-      '<th>เลข PO</th><th>ประเภทรถ</th><th style="min-width:150px">เที่ยว</th><th>สถานะ</th></tr></thead><tbody>' +
+      '<th>เลข PO</th><th>ประเภทรถ</th><th style="min-width:140px">เที่ยว</th><th style="min-width:150px">ใช้ไป / มูลค่า PO (บาท)</th><th>สถานะ</th></tr></thead><tbody>' +
       rows.map(x => {
-        const p = poPct(x.used, x.quota);
+        const p = poPct(x.used, x.quota), pc = x.value ? Math.min(100, Math.round(x.usedCost * 100 / x.value)) : 0;
         const tag = x.status === 'issued' ? '<span class="po-tag issued">ออก PDF แล้ว</span>' : x.full ? '<span class="po-tag full">ครบแล้ว</span>' :
           x.warn ? '<span class="po-tag warn">ใกล้ครบ</span>' : '<span class="po-tag">เปิดอยู่</span>';
-        return '<tr>' + (proj ? '' : '<td>' + escapeHtml(x.project) + '</td>') + '<td><b>' + escapeHtml(x.npoNo) + '</b></td><td>' + escapeHtml(x.truckType) + '</td>' +
-          '<td>' + x.used + '/' + x.quota + ' (' + p + '%)<div class="po-bar"><div style="width:' + p + '%;background:' +
-          (x.status === 'issued' ? '#718096' : x.full ? '#c53030' : x.warn ? '#dd6b20' : '#2d6a4f') + '"></div></div></td><td>' + tag + '</td></tr>';
+        const col = x.status === 'issued' ? '#718096' : x.full ? '#c53030' : x.warn ? '#dd6b20' : '#2d6a4f';
+        return '<tr class="pick' + (dashPoFilter === x.npoNo ? ' sel' : '') + '" onclick="filterByPo(\'' + escapeHtml(x.npoNo).replace(/'/g, '') + '\')">' +
+          (proj ? '' : '<td>' + escapeHtml(x.project) + '</td>') + '<td><b>' + escapeHtml(x.npoNo) + '</b></td><td>' + escapeHtml(x.truckType) + '</td>' +
+          '<td>' + x.used + '/' + x.quota + ' (' + p + '%)<div class="po-bar"><div style="width:' + p + '%;background:' + col + '"></div></div></td>' +
+          '<td>' + money0(x.usedCost) + ' / ' + money0(x.value) + ' (' + pc + '%)<div class="po-bar"><div style="width:' + pc + '%;background:' + col + '"></div></div></td>' +
+          '<td>' + tag + '</td></tr>';
       }).join('') + '</tbody></table></div></div>';
   }).withFailureHandler(function() { box.innerHTML = ''; }).WASTE_poByProject(proj || '');
+}
+function filterByPo(no) {
+  dashPoFilter = dashPoFilter === no ? '' : no;
+  filterDashboard();
+}
+
+// กราฟเที่ยว: เลือกเดือน → รายวัน · ไม่เลือก → รายเดือน
+function renderTripChart(rows, monthVal) {
+  const card = $('tripChartCard'), box = $('tripChart');
+  if (!rows.length) { card.style.display = 'none'; return; }
+  const byKey = {};
+  rows.forEach(r => {
+    const d = String(r['วันที่'] || '').split('/');
+    if (d.length !== 3) return;
+    const key = monthVal ? d[2] + d[1] + d[0] : d[2] + d[1];
+    const label = monthVal ? Number(d[0]) + '' : d[1] + '/' + String(d[2]).slice(2);
+    byKey[key] = byKey[key] || { label, n: 0 };
+    byKey[key].n += Number(r['จำนวนเที่ยว']) || 1;
+  });
+  let keys = Object.keys(byKey).sort();
+  if (monthVal) {   // ใส่วันที่ไม่มีเที่ยวด้วย ให้เห็นช่วงว่าง
+    const [y, m] = monthVal.split('-'); const last = new Date(Number(y), Number(m), 0).getDate();
+    for (let i = 1; i <= last; i++) { const k = y + m + String(i).padStart(2, '0'); byKey[k] = byKey[k] || { label: String(i), n: 0 }; }
+    keys = Object.keys(byKey).sort();
+  } else keys = keys.slice(-12);
+  const max = Math.max(1, ...keys.map(k => byKey[k].n));
+  $('tripChartTitle').textContent = '🚛 จำนวนเที่ยว' + (monthVal ? 'รายวัน' : 'รายเดือน (12 เดือนล่าสุด)');
+  box.innerHTML = keys.map(k => { const x = byKey[k];
+    return '<div class="b" title="' + x.label + ': ' + x.n + ' เที่ยว"><div class="v">' + (x.n || '') + '</div><div class="bar" style="height:' + Math.round(x.n * 100 / max) + '%"></div><div class="l">' + x.label + '</div></div>'; }).join('');
+  card.style.display = '';
 }
 
 function filterDashboard() {
   const proj = $('filterProject') ? $('filterProject').value.trim() : '';
   loadPoDash(proj);
+  const chip = $('poFilterChip');
+  if (dashPoFilter) {
+    chip.style.display = 'flex';
+    chip.innerHTML = '<span>🧾 แสดงเฉพาะเที่ยวใน <b>PO ' + escapeHtml(dashPoFilter) + '</b></span><button type="button" onclick="filterByPo(\'' + escapeHtml(dashPoFilter) + '\')">ดูทั้งหมด</button>';
+  } else chip.style.display = 'none';
   const monthVal = $('filterMonth') ? $('filterMonth').value.trim() : '';
 
   let filtered = globalDashData;
@@ -1577,6 +1645,10 @@ function filterDashboard() {
       return dateStr.includes(monthVal);
     });
   }
+
+  if (dashPoFilter) filtered = filtered.filter(r => r._po === dashPoFilter);
+  renderTripChart(filtered, monthVal && /^\d{4}-\d{2}$/.test(monthVal) ? monthVal : '');
+  if ($('kpiSus')) $('kpiSus').textContent = filtered.filter(r => r._warn).length + ' ใบ';
 
   let totalTrips = 0, totalVol = 0, totalCost = 0;
   filtered.forEach(r => {

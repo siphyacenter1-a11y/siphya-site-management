@@ -609,9 +609,11 @@ async function WASTE_getDashboardData() {
            w.volume_m3::float AS "ปริมาณขยะ (คิว)",
            w.note AS "หมายเหตุ",
            w.cost::float AS "ค่าใช้จ่ายรวม (บาท)",
-           COALESCE(w.photo_bill_url, '') AS "_billPhoto"
+           COALESCE(w.photo_bill_url, '') AS "_billPhoto",
+           COALESCE(n.npo_no, '') AS "_po", (COALESCE(w.warn_detail, '') <> '') AS "_warn"
       FROM waste_records w
       LEFT JOIN projects p ON p.id = w.project_id
+      LEFT JOIN npo_reports n ON n.id = w.npo_id AND n.trip_quota IS NOT NULL
      ORDER BY w.record_date, w.time_in, w.id`);
   return { rows: r.rows };
 }
@@ -933,12 +935,17 @@ async function WASTE_poByProject(projectName) {
   const r = await sitePool.query(
     `SELECT n.id, n.npo_no, n.truck_type, n.trip_quota, n.status, ${PO_USED_SQL} AS used, p.name AS project,
             TO_CHAR(n.created_at AT TIME ZONE 'Asia/Bangkok','DD/MM/YYYY') AS created_at,
-            COALESCE(n.receiver_name, '') AS receiver_name, COALESCE(n.approver_name, '') AS approver_name
+            COALESCE(n.receiver_name, '') AS receiver_name, COALESCE(n.approver_name, '') AS approver_name,
+            (SELECT COALESCE(SUM(w.cost), 0) FROM waste_records w WHERE w.npo_id = n.id)::float AS used_cost,
+            COALESCE(t.cost_per_trip, 0)::float AS price
        FROM npo_reports n JOIN projects p ON p.id = n.project_id
+       LEFT JOIN truck_types t ON t.name = n.truck_type
       WHERE n.trip_quota IS NOT NULL AND n.status <> 'cancelled' AND ($1 = '' OR p.name = $1)
       ORDER BY p.name, (n.status = 'open') DESC, CASE WHEN n.status = 'open' THEN n.id END, n.id DESC LIMIT 200`, [str(projectName, 200)]);
+  // มูลค่า PO = จำนวนเที่ยวตาม PO × ราคาต่อเที่ยว (ราคาปัจจุบันของประเภทรถ + เที่ยวที่ใช้ไปคิดตามราคาจริงที่บันทึก)
   return { rows: r.rows.map(x => Object.assign(poView(x), { project: x.project, createdAt: x.created_at,
-    receiverName: x.receiver_name, approverName: x.approver_name })), warnAt: PO_WARN };
+    receiverName: x.receiver_name, approverName: x.approver_name, usedCost: x.used_cost,
+    value: x.used_cost + Math.max(0, x.trip_quota - x.used) * x.price })), warnAt: PO_WARN };
 }
 
 // เที่ยวทั้งหมดใน PO (หน้าธุรการตรวจข้อมูลก่อนออก PDF)
