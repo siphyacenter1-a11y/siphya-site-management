@@ -437,6 +437,7 @@
       <b>🔎 บิลน่าสงสัย — ตรวจก่อนออก NPO / ทำ payment</b><br>
       (1) เลขที่บิลเดียวกัน โครงการเดียวกัน แต่ทะเบียนต่างกัน (ข้ามวันก็เตือน) — อาจเป็นบิลเดียวกันที่เขียนทะเบียนผิด ·
       (2) ทะเบียนเดียวกัน คนละโครงการ ออกจากที่หนึ่งแล้วเข้าอีกที่ห่างไม่ถึง 30 นาที ·
+      (3) ทะเบียนเดียวกัน ไซต์เดียวกัน รอบถัดไปเข้าหลังรอบก่อนออกไม่ถึง 30 นาที (วนกลับเร็วผิดปกติ) ·
       ตอนกรอกระบบให้ดูรูปบิลเทียบกันและกดยืนยันก่อน "ยืนยันว่าไม่ซ้ำ" = ชื่อบัญชีที่กดยืนยัน (ว่าง = บันทึกก่อนมีระบบเตือน)
     </div>
     <div id="suspectList"><div class="card" style="text-align:center;color:#718096;">กำลังโหลด...</div></div>
@@ -834,6 +835,7 @@ function loadClashes(quiet) {
 function showWarnModal(warnings) {
   return new Promise(function(resolve) {
     const mine = ($('p4') && $('p4').getAttribute('src')) || (typeof editPhotos !== 'undefined' && editPhotos && editPhotos[3]) || '';
+    const mineFront = ($('p1') && $('p1').getAttribute('src')) || (typeof editPhotos !== 'undefined' && editPhotos && editPhotos[0]) || '';
     const img = (url, label) => url
       ? '<a href="' + escapeHtml(url) + '" target="_blank"><img src="' + escapeHtml(url) + '" style="width:100%;max-height:220px;object-fit:contain;border:1px solid #dce1d8;border-radius:8px;background:#f7f7f7"></a>'
       : '<div style="padding:40px 0;text-align:center;color:#a0aec0;border:1px dashed #cbd5e0;border-radius:8px">ไม่มีรูป' + label + '</div>';
@@ -844,7 +846,8 @@ function showWarnModal(warnings) {
       const why = {
         site: 'โครงการเดียวกัน เวลาทับกัน แต่ทะเบียนต่างกัน — อาจเป็นบิลเดียวกันที่เขียนทะเบียนผิด',
         bill: 'เลขที่บิลนี้เคยบันทึกแล้วในโครงการนี้ แต่ทะเบียนต่างกัน — น่าจะเป็นบิลเดียวกันกรอกซ้ำ',
-        gap: 'ทะเบียนเดียวกัน อยู่อีกโครงการ ห่างกันไม่ถึง 30 นาที — รถวิ่งไม่ทัน อาจเขียนทะเบียนหรือเวลาผิด'
+        gap: 'ทะเบียนเดียวกัน อยู่อีกโครงการ ห่างกันไม่ถึง 30 นาที — รถวิ่งไม่ทัน อาจเขียนทะเบียนหรือเวลาผิด',
+        same: 'ทะเบียนเดียวกัน ไซต์เดียวกัน วนกลับเข้ามาไม่ถึง 30 นาที — เร็วผิดปกติ อาจเป็นบิลซ้ำ หรือเขียนวันที่/เวลาผิด เทียบรูปหน้ารถ (timestamp) ทั้ง 2 รอบ'
       }[w.kind] || '';
       return '<div style="border:1px solid #f5c6cb;background:#fff5f5;border-radius:10px;padding:10px;margin-bottom:10px">' +
         '<div style="font-weight:700;color:#c53030;margin-bottom:8px">⚠️ ' + why + '</div>' +
@@ -852,10 +855,10 @@ function showWarnModal(warnings) {
           '<div style="flex:1 1 200px"><div style="font-size:12px;font-weight:700;margin-bottom:4px">ที่บันทึกไว้แล้ว' + (w.date ? ' (' + escapeHtml(w.date) + ')' : '') + ': บิล ' + escapeHtml(w.billNo || '-') +
             ' · ' + escapeHtml(w.plateNo || '-') + ' · ' + escapeHtml(w.timeIn) + '–' + escapeHtml(w.timeOut) +
             '<br><span style="color:#718096;font-weight:400">' + escapeHtml(w.project || '-') + ' · ' + escapeHtml(w.zone || '-') + ' · ผู้บันทึก ' + escapeHtml(w.recorder || '-') + '</span></div>' +
-            img(w.billPhoto, 'บิล') + '</div>' +
+            img(w.billPhoto, 'บิล') + ((w.kind === 'same' || w.kind === 'gap') ? '<div style="height:6px"></div>' + img(w.frontPhoto, 'หน้ารถ') : '') + '</div>' +
           '<div style="flex:1 1 200px"><div style="font-size:12px;font-weight:700;margin-bottom:4px">ที่กำลังบันทึก: บิล ' + escapeHtml(cur.bill || '-') +
             ' · ' + escapeHtml(cur.plate || '-') + ' · ' + escapeHtml(cur.tin) + '–' + escapeHtml(cur.tout) + '<br>&nbsp;</div>' +
-            img(mine, 'บิล') + '</div>' +
+            img(mine, 'บิล') + ((w.kind === 'same' || w.kind === 'gap') ? '<div style="height:6px"></div>' + img(mineFront, 'หน้ารถ') : '') + '</div>' +
         '</div></div>';
     }).join('');
     const ov = document.createElement('div');
@@ -894,8 +897,8 @@ function loadSuspects() {
         '<td>' + (x.npo ? '<span class="lock-tag">🔒 NPO ' + escapeHtml(x.npo) + '</span>' :
           '<button type="button" class="btn-action" onclick="startEdit(' + x.id + ')">✎ แก้ไข</button>') + '</td></tr>';
       box.innerHTML = rows.map(r => {
-        const label = { site: 'โครงการเดียวกัน เวลาทับกัน', bill: 'เลขที่บิลซ้ำ ทะเบียนต่างกัน', gap: 'ทะเบียนเดียวกัน ห่างไม่ถึง 30 นาที' }[r.kind] || '';
-        const title = r.kind === 'gap' ? '🚛 ทะเบียน ' + escapeHtml(r.a.plateNo || '-') : '🏗 ' + escapeHtml(r.a.project || '-');
+        const label = { site: 'โครงการเดียวกัน เวลาทับกัน', bill: 'เลขที่บิลซ้ำ ทะเบียนต่างกัน', gap: 'ทะเบียนเดียวกัน ข้ามไซต์ ห่างไม่ถึง 30 นาที', same: 'ทะเบียนเดียวกัน ไซต์เดียวกัน วนกลับไม่ถึง 30 นาที' }[r.kind] || '';
+        const title = (r.kind === 'gap' || r.kind === 'same') ? '🚛 ทะเบียน ' + escapeHtml(r.a.plateNo || '-') : '🏗 ' + escapeHtml(r.a.project || '-');
         return '<div class="dash-group-box"><div class="dash-group-header"><div>' + title + ' · ' + escapeHtml(r.date) + '</div>' +
           '<div style="font-size:11px;background:#feebc8;color:#9c4221;padding:3px 8px;border-radius:12px;">' + label + '</div></div>' +
           '<div style="overflow-x:auto"><table><thead><tr><th></th><th>โครงการ / โซน</th><th>เวลา</th><th>บิล / ทะเบียน</th>' +

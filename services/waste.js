@@ -170,6 +170,7 @@ function clashMessage(c, plate) {
 //  เคสบิลเดียวกันเขียนทะเบียนผิดยังจับได้ด้วยกฎ "bill" เลขบิลซ้ำ ทะเบียนต่าง)
 // 1) bill: เลขที่บิลซ้ำ ทะเบียนต่าง (โครงการเดียวกัน)
 // 2) gap:  ทะเบียนเดียวกัน คนละโครงการ ออกจากที่หนึ่งแล้วเข้าอีกที่ห่างกันไม่ถึง GAP_MIN นาที
+// 3) same: ทะเบียนเดียวกัน โครงการเดียวกัน รอบถัดไปเข้าหลังรอบก่อนออกไม่ถึง GAP_MIN นาที (ไปทิ้งแล้ววนกลับเร็วผิดปกติ)
 const GAP_MIN = 30;
 const TSQL = c => `lpad(split_part(${c}, ':', 1), 2, '0') || ':' || split_part(${c}, ':', 2)`;
 const MSQL = c => `(CASE WHEN ${c} ~ '^\\d{1,2}[:.]\\d{2}'
@@ -180,9 +181,10 @@ async function findWarnings(client, projectId, plate, date, timeIn, timeOut, exc
   const p = normPlate(plate), a = hhmm(timeIn), b = hhmm(timeOut);
   if (!date || !a || !b) return moreWarnings(client, projectId, p, bill, date, null, null, excludeId,
     `w.id, w.bill_no AS "billNo", w.plate_no AS "plateNo", w.floor_zone AS zone, w.recorder,
-      COALESCE(w.photo_bill_url, '') AS "billPhoto", p.name AS project, w.time_in AS "timeIn", w.time_out AS "timeOut"`, []);
+      COALESCE(w.photo_bill_url, '') AS "billPhoto", COALESCE(w.photo_front_url, '') AS "frontPhoto",
+      p.name AS project, w.time_in AS "timeIn", w.time_out AS "timeOut"`, []);
   const cols = `w.id, w.bill_no AS "billNo", w.plate_no AS "plateNo", w.floor_zone AS zone, w.recorder,
-      COALESCE(w.photo_bill_url, '') AS "billPhoto", p.name AS project,
+      COALESCE(w.photo_bill_url, '') AS "billPhoto", COALESCE(w.photo_front_url, '') AS "frontPhoto", p.name AS project,
       ${TSQL('w.time_in')} AS "timeIn", ${TSQL('w.time_out')} AS "timeOut"`;
   return moreWarnings(client, projectId, p, bill, date, a, b, excludeId, cols, []);
 }
@@ -191,9 +193,9 @@ async function moreWarnings(client, projectId, p, bill, date, a, b, excludeId, c
   if (p && a && b) {
     const ia = toMin(a), ob = toMin(b);
     gap = (await client.query(
-      `SELECT 'gap' AS kind, ${cols}
+      `SELECT CASE WHEN w.project_id = $3 THEN 'same' ELSE 'gap' END AS kind, ${cols}
          FROM waste_records w LEFT JOIN projects p ON p.id = w.project_id
-        WHERE w.record_date = $1 AND ${PLATE_SQL('w.plate_no')} = $2 AND w.project_id <> $3 AND w.id <> $6
+        WHERE w.record_date = $1 AND ${PLATE_SQL('w.plate_no')} = $2 AND w.id <> $6
           AND ((${MSQL('w.time_out')} <= $4 AND $4 - ${MSQL('w.time_out')} < ${GAP_MIN})
             OR (${MSQL('w.time_in')} >= $5 AND ${MSQL('w.time_in')} - $5 < ${GAP_MIN}))
         ORDER BY w.time_in LIMIT 5`, [date, p, projectId, ia, ob, excludeId || 0])).rows;
@@ -212,7 +214,7 @@ async function moreWarnings(client, projectId, p, bill, date, a, b, excludeId, c
   return dupBill.concat(gap);
 }
 function warningSummary(list) {
-  return list.map(w => ({ site: 'เวลาทับกับ', bill: 'เลขบิลเดียวกับ' }[w.kind] || `ทะเบียนเดียวกันห่างไม่ถึง ${GAP_MIN} นาที:`) +
+  return list.map(w => ({ site: 'เวลาทับกับ', bill: 'เลขบิลเดียวกับ', same: `ไซต์เดียวกัน วนกลับไม่ถึง ${GAP_MIN} นาที:` }[w.kind] || `ทะเบียนเดียวกันห่างไม่ถึง ${GAP_MIN} นาที:`) +
     ` บิล ${w.billNo || '-'} ทะเบียน ${w.plateNo || '-'} ${w.timeIn}–${w.timeOut} (${w.project || '-'})`).join(' | ').slice(0, 1000);
 }
 
@@ -498,14 +500,14 @@ async function WASTE_suspectBills() {
       'npo', n${c}.npo_no)`;
   const filled = c => `COALESCE(${c}.time_in, '') <> '' AND COALESCE(${c}.time_out, '') <> ''`;
   const r = await sitePool.query(
-    `SELECT 'gap' AS kind,
+    `SELECT CASE WHEN a.project_id = b.project_id THEN 'same' ELSE 'gap' END AS kind,
             TO_CHAR(a.record_date, 'DD/MM/YYYY') AS date, ${side('a')} AS a, ${side('b')} AS b
        FROM waste_records a
        JOIN waste_records b ON b.record_date = a.record_date AND b.id > a.id
        LEFT JOIN projects pa ON pa.id = a.project_id LEFT JOIN projects pb ON pb.id = b.project_id
        LEFT JOIN npo_reports na ON na.id = a.npo_id LEFT JOIN npo_reports nb ON nb.id = b.npo_id
       WHERE ${filled('a')} AND ${filled('b')}
-        AND a.project_id <> b.project_id AND ${PLATE_SQL('a.plate_no')} = ${PLATE_SQL('b.plate_no')}
+        AND ${PLATE_SQL('a.plate_no')} = ${PLATE_SQL('b.plate_no')}
         AND ((${M('a', 'time_out')} <= ${M('b', 'time_in')} AND ${M('b', 'time_in')} - ${M('a', 'time_out')} < ${GAP_MIN})
           OR (${M('b', 'time_out')} <= ${M('a', 'time_in')} AND ${M('a', 'time_in')} - ${M('b', 'time_out')} < ${GAP_MIN}))
       ORDER BY a.record_date DESC, ${T('a', 'time_in')} LIMIT 300`);
