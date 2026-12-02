@@ -112,3 +112,21 @@ CREATE INDEX IF NOT EXISTS waste_records_proj_day_idx ON waste_records (project_
 
 -- ผู้ยกเลิก NPO (แสดงในรายการ NPO ที่เคยออก พร้อมเหตุผลและเวลา)
 ALTER TABLE npo_reports ADD COLUMN IF NOT EXISTS cancelled_by TEXT;
+
+-- ============================================================
+-- PO ล่วงหน้า (2 ธ.ค. 2569): ธุรการเปิด PO ก่อน (ไซต์ + ประเภทรถ + เลข PO + จำนวนเที่ยว)
+-- หน้างานบันทึกเที่ยวได้เมื่อมี PO เปิดอยู่ — เที่ยวผูกกับ PO ทันที (waste_records.npo_id)
+-- PO = แถวใน npo_reports สถานะ 'open' · ครบจำนวนเที่ยว (หรือปิดก่อนครบ) → ออก PDF → 'issued'
+-- ใบ NPO แบบเดิม (ไม่มี trip_quota) ยังใช้ได้ตามเดิม
+-- ============================================================
+ALTER TABLE npo_reports ADD COLUMN IF NOT EXISTS trip_quota INT;          -- NULL = ใบแบบเดิม
+ALTER TABLE npo_reports ADD COLUMN IF NOT EXISTS close_reason TEXT;       -- เหตุผลที่ปิดก่อนครบ
+ALTER TABLE npo_reports ADD COLUMN IF NOT EXISTS issued_by TEXT;
+ALTER TABLE npo_reports ADD COLUMN IF NOT EXISTS issued_at TIMESTAMPTZ;
+ALTER TABLE npo_reports DROP CONSTRAINT IF EXISTS npo_reports_status_check;
+ALTER TABLE npo_reports ADD CONSTRAINT npo_reports_status_check CHECK (status IN ('open','issued','cancelled'));
+-- เลข PO/NPO ซ้ำไม่ได้ ยกเว้นใบที่ยกเลิกแล้ว
+CREATE UNIQUE INDEX IF NOT EXISTS npo_reports_no_active_uq ON npo_reports (npo_no) WHERE status IN ('open','issued');
+DROP INDEX IF EXISTS npo_reports_no_uq;
+CREATE INDEX IF NOT EXISTS npo_reports_open_idx ON npo_reports (project_id, truck_type, id) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS waste_records_npo_idx ON waste_records (npo_id);

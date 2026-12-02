@@ -27,6 +27,15 @@
 //   WASTE_npoCancel({npoId, reason})           ยกเลิก NPO (เที่ยวกลับเป็นยังไม่ออก)
 //   WASTE_npoPdf(npoId)                        ลิงก์ PDF (สร้างใหม่ถ้าไฟล์หาย)
 //
+// PO ล่วงหน้า (ธ.ค. 2569) — ต้องมี PO เปิดอยู่ หน้างานถึงบันทึกเที่ยวได้
+//   WASTE_poOpen({projectId, truckType, npoNo, quota, receiverName, approverName})  เปิด PO (เลข PO = เลขบนใบ NPO)
+//   WASTE_poUpdate({npoId, npoNo, quota, receiverName, approverName})              แก้ PO ที่ยังเปิดอยู่
+//   WASTE_poIssue({npoId, early, reason})      ครบจำนวนเที่ยว → ออก PDF · early = ปิดก่อนครบ (ต้องมีเหตุผล)
+//   WASTE_poStatus(projectName, truckType)     PO ที่เปิดอยู่ของไซต์+ประเภทรถ (ใช้ในฟอร์มหน้างาน)
+//   WASTE_poByProject(projectName)             PO ทั้งหมดของไซต์ (ใช้ใน Dashboard)
+//   เที่ยวผูกกับ PO ที่เปิดก่อนจนครบแล้วต่อใบถัดไป · PO เต็มหมด/ไม่มี PO → บันทึกไม่ได้
+//   ใช้ถึง PO_WARN (60%) → เตือนใกล้ครบ · เที่ยวใน PO ที่ยังเปิดอยู่แก้/ลบได้ (คืนโควตา) · ออก PDF แล้วล็อก
+//
 // ประเภทรถ/ราคา:
 //   WASTE_truckTypes()             ประเภทรถที่เปิดใช้ + คิว + ราคา (ใช้ทำตัวเลือกในฟอร์ม)
 //   WASTE_adminTruckTypes()        ทั้งหมด รวมที่ปิดแล้ว (admin)
@@ -235,6 +244,32 @@ function validateForm(data, photos) {
   return null;
 }
 
+// ---------- PO ----------
+const PO_WARN = 0.6;   // ใช้ไปถึง 60% → เตือนว่า PO ใกล้ครบ
+const PO_USED_SQL = `(SELECT COALESCE(SUM(COALESCE(w.trips, 1)), 0) FROM waste_records w WHERE w.npo_id = n.id)::int`;
+
+// หา PO ที่เปิดอยู่และยังไม่เต็มของไซต์+ประเภทรถ (ใบที่เปิดก่อนได้ก่อน) — ล็อกแถว PO ไว้จนจบ transaction
+// excludeId = เที่ยวที่กำลังแก้ (ไม่นับตัวเอง)
+async function pickPo(client, projectId, truckType, excludeId) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['po_' + projectId + '_' + truckType]);
+  const r = await client.query(
+    `SELECT n.id, n.npo_no, n.trip_quota,
+            (SELECT COALESCE(SUM(COALESCE(w.trips, 1)), 0) FROM waste_records w WHERE w.npo_id = n.id AND w.id <> $3)::int AS used
+       FROM npo_reports n
+      WHERE n.project_id = $1 AND n.truck_type = $2 AND n.status = 'open' AND n.trip_quota IS NOT NULL
+      ORDER BY n.id FOR UPDATE`, [projectId, truckType, excludeId || 0]);
+  return r.rows.find(x => x.used < x.trip_quota) || null;
+}
+function noPoMessage(project, truckType, anyOpen) {
+  return (anyOpen ? `PO ของ ${project} · ${truckType} เต็มแล้ว` : `ยังไม่มี PO ที่เปิดอยู่สำหรับ ${project} · ${truckType}`) +
+    ' — บันทึกไม่ได้ กรุณาแจ้งธุรการเปิด PO ใหม่ก่อน';
+}
+async function anyOpenPo(client, projectId, truckType) {
+  return (await client.query(
+    "SELECT 1 FROM npo_reports WHERE project_id = $1 AND truck_type = $2 AND status = 'open' AND trip_quota IS NOT NULL LIMIT 1",
+    [projectId, truckType])).rows.length > 0;
+}
+
 async function WASTE_saveData(data) {
   const bad = validateForm(data);
   if (bad) return { success: false, message: bad };
@@ -261,6 +296,9 @@ async function WASTE_saveData(data) {
     if (warnings.length && !data.confirmWarnings) return { success: false, needConfirm: true, warnings };
     const warnBy = warnings.length ? by || '(ไม่ทราบ)' : null, warnText = warnings.length ? warningSummary(warnings) : null;
 
+    const po = await pickPo(client, projectId, str(data.truck), 0);
+    if (!po) return { success: false, message: noPoMessage(str(data.project, 200), str(data.truck), await anyOpenPo(client, projectId, str(data.truck))) };
+
     const urls = [data.photo1, data.photo2, data.photo3, data.photo4].map((d, i) => {
       try { return savePhotoFile(d, PHOTO_TAGS[i]); }
       catch (e) { console.warn('[waste] บันทึกรูปไม่สำเร็จ:', e.message); return null; }
@@ -271,15 +309,17 @@ async function WASTE_saveData(data) {
          project_id, record_date, floor_zone, time_in, time_out, bill_no, plate_no, recorder,
          trips, truck_type, waste_concrete, waste_construction, waste_packing, waste_system,
          volume_m3, cost, photo_front_url, photo_waste_url, photo_canvas_url, note, created_at, created_by, photo_bill_url,
-         warn_confirmed_by, warn_confirmed_at, warn_detail)
+         warn_confirmed_by, warn_confirmed_at, warn_detail, npo_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW(),$20,$21,
-         $22::text, CASE WHEN $22::text IS NULL THEN NULL ELSE NOW() END, $23)`,
+         $22::text, CASE WHEN $22::text IS NULL THEN NULL ELSE NOW() END, $23, $24)`,
       [projectId, date, str(data.location, 100), str(data.timeIn, 10), str(data.time, 10),
         str(data.billNo, 50), str(data.plateNo, 50), str(data.recorder, 100), str(data.truck),
         num(data.wasteConcrete), num(data.wasteConstruction), num(data.wastePacking), num(data.wasteSystem),
         truck.volume_m3, truck.cost_per_trip, urls[0], urls[1], urls[2], str(data.note, 1000), by, urls[3],
-        warnBy, warnText]);
-    return { success: true };
+        warnBy, warnText, po.id]);
+    const used = po.used + 1;
+    return { success: true, po: { npoNo: po.npo_no, used, quota: po.trip_quota, full: used >= po.trip_quota,
+      warn: used / po.trip_quota >= PO_WARN } };
   });
 }
 
@@ -292,7 +332,7 @@ const RECORD_SELECT = `
          w.waste_system::float AS "wasteSystem", w.note, w.cost::float AS cost,
          w.photo_front_url AS "photo1Url", w.photo_waste_url AS "photo2Url", w.photo_canvas_url AS "photo3Url",
          w.photo_bill_url AS "photo4Url",
-         n.npo_no AS "npoNo", COALESCE(w.updated_by, '') AS "updatedBy",
+         n.npo_no AS "npoNo", n.status AS "npoStatus", COALESCE(w.updated_by, '') AS "updatedBy",
          COALESCE(TO_CHAR(w.updated_at AT TIME ZONE 'Asia/Bangkok', 'DD/MM/YYYY HH24:MI'), '') AS "updatedAt"
     FROM waste_records w
     LEFT JOIN projects p ON p.id = w.project_id
@@ -322,10 +362,10 @@ async function WASTE_getRecord(id) {
 // ล็อกแถว + ตรวจว่าแก้/ลบได้ คืนค่าแถวเดิม
 async function lockEditable(client, id, verb) {
   const r = await client.query(
-    `SELECT w.*, n.npo_no FROM waste_records w LEFT JOIN npo_reports n ON n.id = w.npo_id WHERE w.id = $1 FOR UPDATE OF w`, [id]);
+    `SELECT w.*, n.npo_no, n.status AS npo_status FROM waste_records w LEFT JOIN npo_reports n ON n.id = w.npo_id WHERE w.id = $1 FOR UPDATE OF w`, [id]);
   if (!r.rows.length) throw new UserError('ไม่พบรายการนี้ (อาจถูกลบไปแล้ว)');
   const row = r.rows[0];
-  if (row.npo_id) throw new UserError(`เที่ยวนี้ออกใบ NPO ${row.npo_no || ''} แล้ว ${verb}ไม่ได้ — ต้องยกเลิกใบ NPO ก่อน`);
+  if (row.npo_id && row.npo_status !== 'open') throw new UserError(`เที่ยวนี้ออกใบ NPO ${row.npo_no || ''} แล้ว ${verb}ไม่ได้ — ต้องยกเลิกใบ NPO ก่อน`);
   return row;
 }
 
@@ -373,19 +413,27 @@ async function WASTE_updateRecord(id, data) {
       try { return savePhotoFile(d, PHOTO_TAGS[i - 1]); }
       catch (e) { throw new UserError('รูปที่ ' + i + ' ไม่ถูกต้อง'); }
     });
+    // PO: ไซต์+ประเภทรถเดิม และยังอยู่ใน PO ที่เปิดอยู่ → คงไว้ · ไม่งั้นย้ายไป PO ที่เปิดอยู่ของไซต์+ประเภทรถใหม่
+    let npoId = old.npo_id;
+    if (!(old.npo_id && old.npo_status === 'open' && old.project_id === projectId && old.truck_type === str(data.truck))) {
+      const po = await pickPo(client, projectId, str(data.truck), rid);
+      if (!po) throw new UserError(noPoMessage(str(data.project, 200), str(data.truck), await anyOpenPo(client, projectId, str(data.truck))));
+      npoId = po.id;
+    }
     await snapshot(client, rid, 'update', by);
     await client.query(
       `UPDATE waste_records SET project_id=$1, record_date=$2, floor_zone=$3, time_in=$4, time_out=$5, bill_no=$6,
          plate_no=$7, recorder=$8, truck_type=$9, waste_concrete=$10, waste_construction=$11, waste_packing=$12,
          waste_system=$13, volume_m3=$14, cost=$15, photo_front_url=$16, photo_waste_url=$17, photo_canvas_url=$18,
          note=$19, updated_at=NOW(), updated_by=$20, photo_bill_url=$22,
-         warn_confirmed_by=$23::text, warn_confirmed_at=CASE WHEN $23::text IS NULL THEN NULL ELSE NOW() END, warn_detail=$24
+         warn_confirmed_by=$23::text, warn_confirmed_at=CASE WHEN $23::text IS NULL THEN NULL ELSE NOW() END, warn_detail=$24,
+         npo_id=$25
        WHERE id = $21`,
       [projectId, parseDate(data.date), str(data.location, 100), str(data.timeIn, 10), str(data.time, 10),
         str(data.billNo, 50), str(data.plateNo, 50), str(data.recorder, 100), str(data.truck),
         num(data.wasteConcrete), num(data.wasteConstruction), num(data.wastePacking), num(data.wasteSystem),
         truck.volume_m3, truck.cost_per_trip, urls[0], urls[1], urls[2], str(data.note, 1000), by, rid, urls[3],
-        warnBy, warnText]);
+        warnBy, warnText, npoId]);
     return { success: true };
   });
 }
@@ -512,10 +560,15 @@ async function WASTE_restoreRecord(historyId) {
     if (dup.rows.length) throw new UserError(`กู้คืนไม่ได้: มีรายการบิล ${d.bill_no} ทะเบียน ${d.plate_no} อยู่ในโครงการนี้แล้ว`);
     const clash = await findTimeClash(client, d.plate_no, snapDate(d.record_date), d.time_in, d.time_out, 0);
     if (clash) throw new UserError('กู้คืนไม่ได้: ' + clashMessage(clash, d.plate_no));
-    // ใส่กลับด้วยค่าเดิมทุกคอลัมน์ (id เดิม) ยังไม่ผูก NPO
+    // ใส่กลับด้วยค่าเดิมทุกคอลัมน์ (id เดิม) แล้วผูกกับ PO ที่เปิดอยู่ของไซต์+ประเภทรถนั้น
+    const po = await pickPo(client, d.project_id, d.truck_type, 0);
+    if (!po) {
+      const pn = (await client.query('SELECT name FROM projects WHERE id = $1', [d.project_id])).rows[0];
+      throw new UserError('กู้คืนไม่ได้: ' + noPoMessage(pn ? pn.name : '', d.truck_type, await anyOpenPo(client, d.project_id, d.truck_type)));
+    }
     await client.query(
       `INSERT INTO waste_records SELECT * FROM jsonb_populate_record(NULL::waste_records, $1::jsonb)`,
-      [JSON.stringify(Object.assign({}, d, { record_date: snapDate(d.record_date), npo_id: null,
+      [JSON.stringify(Object.assign({}, d, { record_date: snapDate(d.record_date), npo_id: po.id,
         updated_at: new Date().toISOString(), updated_by: by }))]);
     await client.query('UPDATE waste_record_history SET restored_at = NOW(), restored_by = $2 WHERE id = $1', [hid, by]);
     return { success: true };
@@ -703,13 +756,17 @@ async function WASTE_npoList(projectId) {
     `SELECT n.id, n.npo_no, n.truck_type, TO_CHAR(n.date_from,'DD/MM/YYYY') AS date_from,
             TO_CHAR(n.date_to,'DD/MM/YYYY') AS date_to, n.trip_count, n.total_cost::float AS total_cost,
             n.seq_start, n.status, n.cancel_reason, n.created_by, COALESCE(n.cancelled_by, '') AS cancelled_by,
+            n.trip_quota, ${PO_USED_SQL} AS used, COALESCE(n.close_reason, '') AS close_reason,
+            COALESCE(n.receiver_name, '') AS receiver_name, COALESCE(n.approver_name, '') AS approver_name,
+            COALESCE(n.issued_by, '') AS issued_by,
+            TO_CHAR(n.issued_at AT TIME ZONE 'Asia/Bangkok','DD/MM/YYYY HH24:MI') AS issued_at,
             TO_CHAR(n.created_at AT TIME ZONE 'Asia/Bangkok','DD/MM/YYYY HH24:MI') AS created_at,
             TO_CHAR(n.cancelled_at AT TIME ZONE 'Asia/Bangkok','DD/MM/YYYY HH24:MI') AS cancelled_at,
             p.name AS project
        FROM npo_reports n JOIN projects p ON p.id = n.project_id
       WHERE ($1::int IS NULL OR n.project_id = $1)
-      ORDER BY n.created_at DESC, n.id DESC`, [Number(projectId) > 0 ? Number(projectId) : null]);
-  return r.rows;
+      ORDER BY (n.status = 'open') DESC, n.created_at DESC, n.id DESC`, [Number(projectId) > 0 ? Number(projectId) : null]);
+  return r.rows.map(x => Object.assign(x, { warnAt: PO_WARN }));
 }
 
 async function WASTE_npoCancel(req) {
@@ -720,10 +777,28 @@ async function WASTE_npoCancel(req) {
   const by = (this && this.user && (this.user.full_name || this.user.username)) || '';
   let oldPdf = null;
   await withTx(async client => {
-    const r = await client.query('SELECT status, pdf_path FROM npo_reports WHERE id = $1 FOR UPDATE', [id]);
+    const r = await client.query('SELECT status, pdf_path, trip_quota FROM npo_reports WHERE id = $1 FOR UPDATE', [id]);
     if (!r.rows.length) throw new UserError('ไม่พบ NPO นี้');
-    if (r.rows[0].status !== 'issued') throw new UserError('NPO นี้ถูกยกเลิกไปแล้ว');
-    oldPdf = r.rows[0].pdf_path;
+    const h = r.rows[0];
+    if (h.trip_quota != null) {
+      // PO: ยังเปิดอยู่ → ยกเลิกได้เมื่อยังไม่มีเที่ยว · ออก PDF แล้ว → ยกเลิกใบ PDF แล้ว PO กลับไปเปิด (เที่ยวยังอยู่ใน PO)
+      if (h.status === 'open') {
+        const n = (await client.query('SELECT COUNT(*)::int AS n FROM waste_records WHERE npo_id = $1', [id])).rows[0].n;
+        if (n) throw new UserError('PO นี้มีเที่ยวแล้ว ' + n + ' เที่ยว ยกเลิกไม่ได้ — ลบหรือย้ายเที่ยวออกก่อน');
+        await client.query(
+          `UPDATE npo_reports SET status = 'cancelled', cancel_reason = $2, cancelled_at = NOW(), cancelled_by = $3 WHERE id = $1`,
+          [id, reason, by]);
+        return;
+      }
+      if (h.status !== 'issued') throw new UserError('PO นี้ถูกยกเลิกไปแล้ว');
+      oldPdf = h.pdf_path;
+      await client.query(
+        `UPDATE npo_reports SET status = 'open', pdf_path = NULL, close_reason = NULL, issued_at = NULL, issued_by = NULL,
+                cancel_reason = $2, cancelled_at = NOW(), cancelled_by = $3 WHERE id = $1`, [id, reason, by]);
+      return;
+    }
+    if (h.status !== 'issued') throw new UserError('NPO นี้ถูกยกเลิกไปแล้ว');
+    oldPdf = h.pdf_path;
     await client.query('UPDATE waste_records SET npo_id = NULL WHERE npo_id = $1', [id]);
     await client.query(
       `UPDATE npo_reports SET status = 'cancelled', cancel_reason = $2, cancelled_at = NOW(), cancelled_by = $3, pdf_path = NULL WHERE id = $1`,
@@ -731,6 +806,117 @@ async function WASTE_npoCancel(req) {
   });
   if (oldPdf) fs.promises.unlink(path.join(PUBLIC_DIR, oldPdf)).catch(() => {});
   return true;
+}
+
+function poQuota(v) {
+  const q = parseInt(v, 10);
+  if (!(q >= 1 && q <= 5000)) throw new UserError('จำนวนเที่ยวตาม PO ต้องเป็น 1–5,000');
+  return q;
+}
+
+async function WASTE_poOpen(req) {
+  req = req || {};
+  const projectId = Number(req.projectId), truckType = str(req.truckType);
+  checkArgs(projectId, truckType);
+  const npoNo = str(req.npoNo, 30);
+  if (!npoNo) throw new UserError('กรุณากรอกเลข PO');
+  const quota = poQuota(req.quota);
+  const user = userName(this);
+  try {
+    return await withTx(async client => {
+      const t = await client.query('SELECT 1 FROM truck_types WHERE name = $1', [truckType]);
+      if (!t.rows.length) throw new UserError('ไม่พบประเภทรถ ' + truckType);
+      const r = await client.query(
+        `INSERT INTO npo_reports (project_id, truck_type, npo_no, date_from, date_to, trip_count, total_cost, seq_start,
+                                  created_by, receiver_name, approver_name, status, trip_quota)
+         VALUES ($1,$2,$3,CURRENT_DATE,CURRENT_DATE,0,0,1,$4,$5,$6,'open',$7) RETURNING id`,
+        [projectId, truckType, npoNo, user, str(req.receiverName, 100) || null, str(req.approverName, 100) || null, quota]);
+      return { npoId: r.rows[0].id };
+    });
+  } catch (err) {
+    if (err && err.code === '23505') throw new UserError('เลข PO ' + npoNo + ' ถูกใช้แล้ว');
+    throw err;
+  }
+}
+
+async function WASTE_poUpdate(req) {
+  req = req || {};
+  const id = Number(req.npoId);
+  const npoNo = str(req.npoNo, 30);
+  if (!npoNo) throw new UserError('กรุณากรอกเลข PO');
+  const quota = poQuota(req.quota);
+  try {
+    return await withTx(async client => {
+      const r = await client.query(`SELECT n.status, n.trip_quota, ${PO_USED_SQL} AS used FROM npo_reports n WHERE n.id = $1 FOR UPDATE`, [id]);
+      if (!r.rows.length) throw new UserError('ไม่พบ PO นี้');
+      const h = r.rows[0];
+      if (h.trip_quota == null || h.status !== 'open') throw new UserError('แก้ได้เฉพาะ PO ที่ยังเปิดอยู่ (ยังไม่ออก PDF)');
+      if (quota < h.used) throw new UserError('จำนวนเที่ยวตาม PO ต้องไม่น้อยกว่าที่ใช้ไปแล้ว (' + h.used + ' เที่ยว)');
+      await client.query('UPDATE npo_reports SET npo_no = $2, trip_quota = $3, receiver_name = $4, approver_name = $5 WHERE id = $1',
+        [id, npoNo, quota, str(req.receiverName, 100) || null, str(req.approverName, 100) || null]);
+      return { success: true };
+    });
+  } catch (err) {
+    if (err && err.code === '23505') throw new UserError('เลข PO ' + npoNo + ' ถูกใช้แล้ว');
+    throw err;
+  }
+}
+
+// ออก PDF ของ PO: ครบจำนวนเที่ยวแล้ว หรือ early = ปิดก่อนครบ (ต้องมีเหตุผล)
+async function WASTE_poIssue(req) {
+  req = req || {};
+  const id = Number(req.npoId);
+  const early = !!req.early, reason = str(req.reason, 300);
+  if (early && reason.length < 3) throw new UserError('กรุณาใส่เหตุผลที่ปิด PO ก่อนครบ');
+  const user = userName(this);
+  return withTx(async client => {
+    const h = (await client.query('SELECT * FROM npo_reports WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    if (!h) throw new UserError('ไม่พบ PO นี้');
+    if (h.trip_quota == null || h.status !== 'open') throw new UserError('PO นี้ออก PDF ไปแล้ว หรือถูกยกเลิก');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['po_' + h.project_id + '_' + h.truck_type]);
+    const rows = (await client.query(
+      `SELECT id, TO_CHAR(record_date, 'YYYY-MM-DD') AS d, cost::float AS cost, trips
+         FROM waste_records WHERE npo_id = $1 ORDER BY record_date, time_in, id FOR UPDATE`, [id])).rows;
+    if (!rows.length) throw new UserError('PO นี้ยังไม่มีเที่ยว');
+    const used = rows.reduce((s, x) => s + (x.trips || 1), 0);
+    if (used < h.trip_quota && !early) throw new UserError(`PO ยังไม่ครบ (${used}/${h.trip_quota} เที่ยว) — ถ้างานจบแล้วให้กด "ปิด PO ก่อนครบ"`);
+    const seq = await nextSeq(client, h.project_id, h.truck_type);
+    await client.query(
+      `UPDATE npo_reports SET status = 'issued', date_from = $2, date_to = $3, trip_count = $4, total_cost = $5, seq_start = $6,
+              close_reason = $7, issued_by = $8, issued_at = NOW() WHERE id = $1`,
+      [id, rows[0].d, rows[rows.length - 1].d, used, rows.reduce((s, x) => s + x.cost, 0), seq,
+        used < h.trip_quota ? reason : null, user]);
+    const pdfUrl = await buildNpoPdf(client, id);
+    return { npoId: id, pdfUrl };
+  });
+}
+
+function poView(x) {
+  return { id: x.id, npoNo: x.npo_no, truckType: x.truck_type, quota: x.trip_quota, used: x.used, status: x.status,
+    full: x.used >= x.trip_quota, warn: x.used / x.trip_quota >= PO_WARN };
+}
+
+// PO ที่เปิดอยู่ของไซต์+ประเภทรถ (ฟอร์มหน้างาน) — current = ใบที่เที่ยวถัดไปจะถูกนับเข้า
+async function WASTE_poStatus(projectName, truckType) {
+  const r = await sitePool.query(
+    `SELECT n.id, n.npo_no, n.truck_type, n.trip_quota, n.status, ${PO_USED_SQL} AS used
+       FROM npo_reports n JOIN projects p ON p.id = n.project_id
+      WHERE p.name = $1 AND n.truck_type = $2 AND n.status = 'open' AND n.trip_quota IS NOT NULL
+      ORDER BY n.id`, [str(projectName, 200), str(truckType)]);
+  const list = r.rows.map(poView);
+  const current = list.find(x => !x.full) || null;
+  return { list, current, remaining: list.reduce((s, x) => s + Math.max(0, x.quota - x.used), 0), warnAt: PO_WARN };
+}
+
+// PO ทั้งหมดของไซต์ (Dashboard) — ไม่รวมที่ยกเลิก
+async function WASTE_poByProject(projectName) {
+  const r = await sitePool.query(
+    `SELECT n.id, n.npo_no, n.truck_type, n.trip_quota, n.status, ${PO_USED_SQL} AS used, p.name AS project,
+            TO_CHAR(n.created_at AT TIME ZONE 'Asia/Bangkok','DD/MM/YYYY') AS created_at
+       FROM npo_reports n JOIN projects p ON p.id = n.project_id
+      WHERE n.trip_quota IS NOT NULL AND n.status <> 'cancelled' AND ($1 = '' OR p.name = $1)
+      ORDER BY p.name, (n.status = 'open') DESC, n.id DESC LIMIT 200`, [str(projectName, 200)]);
+  return { rows: r.rows.map(x => Object.assign(poView(x), { project: x.project, createdAt: x.created_at })), warnAt: PO_WARN };
 }
 
 async function WASTE_npoPdf(npoId) {
@@ -885,6 +1071,7 @@ module.exports = {
     WASTE_listDeleted, WASTE_restoreRecord, WASTE_timeConflicts, WASTE_suspectBills,
     WASTE_truckTypes, WASTE_adminTruckTypes, WASTE_saveTruckType,
     WASTE_npoOptions, WASTE_npoPending, WASTE_npoPreview, WASTE_npoCreate,
-    WASTE_npoList, WASTE_npoCancel, WASTE_npoPdf
+    WASTE_npoList, WASTE_npoCancel, WASTE_npoPdf,
+    WASTE_poOpen, WASTE_poUpdate, WASTE_poIssue, WASTE_poStatus, WASTE_poByProject
   }
 };
