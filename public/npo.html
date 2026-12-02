@@ -57,6 +57,10 @@
     .bar.warn > div { background: #dd6b20; } .bar.full > div { background: #c53030; }
     .bar.done > div { background: #a0aec0; }
     .row + .row { margin-top: 10px; }
+    .thumb { display: inline-block; width: 34px; height: 26px; border-radius: 4px; overflow: hidden; border: 1px solid #dce1d8; margin: 0 1px; vertical-align: middle; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    tr.warn-row td { background: #fff8ec; }
+    .warn-tag { display: inline-block; background: #fdebd3; color: #b45309; border-radius: 6px; padding: 0 6px; font-size: 11px; font-weight: 700; }
     .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11.5px; font-weight: 700; }
     .tag.open { background: #e6f4ea; color: #2d6a4f; } .tag.warn { background: #fdebd3; color: #b45309; }
     .tag.full { background: #fde2e1; color: #c53030; } .tag.issued { background: #e2e8f0; color: #2d3748; }
@@ -76,45 +80,31 @@
   <div class="header-title">
     <div class="sub-tag">— WASTE NPO REPORT —</div>
     <h1>ธุรการตรวจสอบการวางบิล</h1>
-    <p>เปิด PO ก่อน หน้างานถึงบันทึกเที่ยวได้ · ครบจำนวนเที่ยวแล้วออก PDF (A4 แนวนอน หน้าละ 3 เที่ยว) · <a href="/waste">ไปหน้าบันทึกขยะ</a></p>
+    <p>เลือก PO แล้วตรวจข้อมูลทุกเที่ยวก่อนออก PDF (A4 แนวนอน หน้าละ 3 เที่ยว) · เปิด PO ใหม่ได้ที่<a href="/waste">หน้าบันทึกขยะ</a></p>
   </div>
 
   <div class="card">
-    <div class="card-title"><span class="badge">1</span> เลือกโครงการและประเภทรถ</div>
-    <div class="row">
-      <div class="col"><label>โครงการ</label><select id="project"><option value="">กำลังโหลด...</option></select></div>
-      <div class="col"><label>ประเภทรถ</label><select id="truck"></select></div>
-    </div>
-    <div class="info" id="poInfo" style="display:none">
-      <div class="pill"><div class="k">PO ที่เปิดอยู่</div><div class="v" id="pOpen">-</div></div>
-      <div class="pill"><div class="k">ใบที่กำลังนับ</div><div class="v" id="pCurrent">-</div></div>
-      <div class="pill"><div class="k">เหลือบันทึกได้อีก</div><div class="v" id="pLeft">-</div></div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-title"><span class="badge">2</span> เปิด PO ใหม่</div>
-    <div class="row">
-      <div class="col"><label>เลข PO (ใช้เป็นเลขบนใบ NPO)</label><input id="npoNo" inputmode="numeric" placeholder="เช่น 6206284"></div>
-      <div class="col"><label>จำนวนเที่ยวตาม PO</label><input id="quota" type="number" min="1" max="5000" placeholder="เช่น 50"></div>
-    </div>
-    <div class="row">
-      <div class="col"><label>ชื่อผู้รับวางบิล (ท้ายใบ)</label><input id="receiverName" placeholder="เว้นว่าง = เขียนมือ"></div>
-      <div class="col"><label>ชื่อผู้อนุมัติ (ท้ายใบ)</label><input id="approverName" placeholder="เว้นว่าง = เขียนมือ"></div>
-    </div>
-    <div class="muted" style="font-size:12px;margin-top:4px">ระบบจำชื่อที่ใช้ครั้งล่าสุดของแต่ละโครงการไว้ให้ · ไซต์+ประเภทรถเดียวกันเปิดได้หลาย PO ระบบนับเข้าใบที่เปิดก่อนจนครบ แล้วต่อใบถัดไป</div>
-    <div class="actions">
-      <button class="btn btn-main" id="btnOpen">เปิด PO</button>
-    </div>
+    <div class="card-title"><span class="badge">1</span> เลือกโครงการ</div>
+    <select id="project"><option value="">กำลังโหลด...</option></select>
     <div class="msg" id="msg"></div>
   </div>
 
   <div class="card">
-    <div class="card-title"><span class="badge">3</span> PO / NPO <span class="muted" id="listScope"></span></div>
+    <div class="card-title"><span class="badge">2</span> PO / NPO <span class="muted" id="listScope"></span></div>
     <div class="table-wrap"><table>
       <thead><tr><th>เลข PO</th><th>ประเภทรถ</th><th style="min-width:170px">เที่ยว</th><th>ช่วงวันที่</th><th>ยอดเงิน</th><th>สถานะ</th><th></th></tr></thead>
       <tbody id="list"><tr><td colspan="7" class="empty">กำลังโหลด...</td></tr></tbody>
     </table></div>
+  </div>
+
+  <div class="card" id="reviewCard" style="display:none">
+    <div class="card-title"><span class="badge">3</span> <span id="rvTitle">ตรวจข้อมูล</span></div>
+    <div id="rvHead" class="preview-head"></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>วันที่</th><th>ชั้น/โซน</th><th>เข้า</th><th>ออก</th><th>เลขที่บิล</th><th>ทะเบียน</th><th>ผู้บันทึก</th><th>ราคา</th><th>รูป</th></tr></thead>
+      <tbody id="rvList"></tbody>
+    </table></div>
+    <div class="actions" id="rvActions"></div>
   </div>
 
   <div class="card" id="truckCard" style="display:none">
@@ -149,7 +139,7 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function money(n) { return Number(n || 0).toLocaleString('th-TH'); }
   function showMsg(t, ok) { var m = $('msg'); m.textContent = t || ''; m.className = 'msg ' + (ok ? 'ok' : 'err'); }
-  function sel() { return { projectId: Number($('project').value), truckType: $('truck').value }; }
+
 
   function loadOptions() {
     run().withSuccessHandler(function (o) {
@@ -160,45 +150,11 @@
         return '<option value="' + x.id + '">' + esc(x.name) + '</option>';
       }).join('');
       if (keep) p.value = keep;
-      var tk = $('truck').value;
-      $('truck').innerHTML = o.trucks.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('');
-      if (tk && o.trucks.indexOf(tk) > -1) $('truck').value = tk;
       loadList();
     }).withFailureHandler(function (e) { showMsg(e.message); }).WASTE_npoOptions();
   }
 
   function pct(x) { return x.trip_quota ? Math.min(100, Math.round(x.used * 100 / x.trip_quota)) : 0; }
-
-  function loadPoInfo() {
-    showMsg('');
-    var s = sel();
-    if (!s.projectId) { $('poInfo').style.display = 'none'; return; }
-    var name = (projectOpts.filter(function (x) { return x.id === s.projectId; })[0] || {}).name || '';
-    run().withSuccessHandler(function (r) {
-      $('poInfo').style.display = 'flex';
-      $('pOpen').textContent = r.list.length + ' ใบ';
-      $('pCurrent').innerHTML = r.current ? esc(r.current.npoNo) + ' <span style="font-size:14px">(' + r.current.used + '/' + r.current.quota + ')</span>' : '<span style="color:#c53030">ไม่มี</span>';
-      $('pLeft').innerHTML = r.remaining ? r.remaining + ' เที่ยว' : '<span style="color:#c53030">0 — หน้างานบันทึกไม่ได้</span>';
-    }).withFailureHandler(function (e) { showMsg(e.message); }).WASTE_poStatus(name, s.truckType);
-  }
-
-  $('btnOpen').onclick = function () {
-    var s = sel(), npoNo = $('npoNo').value.trim(), quota = Number($('quota').value);
-    if (!s.projectId) return showMsg('กรุณาเลือกโครงการ');
-    if (!npoNo) return showMsg('กรุณากรอกเลข PO');
-    if (!(quota >= 1)) return showMsg('กรุณากรอกจำนวนเที่ยวตาม PO');
-    var pname = $('project').options[$('project').selectedIndex].text;
-    if (!confirm('เปิด PO ' + npoNo + '\n' + pname + ' · ' + s.truckType + ' · ' + quota + ' เที่ยว ?')) return;
-    $('btnOpen').disabled = true;
-    run().withSuccessHandler(function () {
-      $('btnOpen').disabled = false; $('npoNo').value = ''; $('quota').value = '';
-      loadOptions(); loadPoInfo();
-      showMsg('เปิด PO ' + npoNo + ' แล้ว — หน้างานบันทึกเที่ยวได้', true);
-      hubToast('เปิด PO ' + npoNo + ' แล้ว');
-    }).withFailureHandler(function (e) { $('btnOpen').disabled = false; showMsg(e.message); })
-      .WASTE_poOpen({ projectId: s.projectId, truckType: s.truckType, npoNo: npoNo, quota: quota,
-        receiverName: $('receiverName').value.trim(), approverName: $('approverName').value.trim() });
-  };
 
   var listRows = [];
   function loadList() {
@@ -220,14 +176,15 @@
           trips = r.trip_count + ' เที่ยว';
           tag = cancelled ? 'ยกเลิก' : '<span class="tag issued">ออกแล้ว</span>';
         }
+        var rv = isPo && !cancelled && r.used ? '<button class="btn btn-main btn-small" onclick="reviewPo(' + r.id + ')">ตรวจข้อมูล</button> ' : '';
         if (open) {
           var full2 = r.used >= r.trip_quota;
-          act = (full2 ? '<button class="btn btn-main btn-small" onclick="issuePo(' + r.id + ',false)">ออก PDF</button> '
+          act = rv + (full2 ? '<button class="btn btn-line btn-small" onclick="issuePo(' + r.id + ',false)">ออก PDF</button> '
                        : (r.used ? '<button class="btn btn-line btn-small" onclick="issuePo(' + r.id + ',true)">ปิด PO ก่อนครบ</button> ' : '')) +
             '<button class="btn btn-line btn-small" onclick="editPo(' + r.id + ')">แก้ไข</button>' +
             (r.used ? '' : ' <button class="btn btn-danger" onclick="cancelNpo(' + r.id + ',\'' + esc(r.npo_no) + '\',\'open\')">ยกเลิก</button>');
         } else if (issued) {
-          act = '<button class="btn btn-line btn-small" onclick="openPdf(' + r.id + ')">PDF</button> ' +
+          act = rv + '<button class="btn btn-line btn-small" onclick="openPdf(' + r.id + ')">PDF</button> ' +
             '<button class="btn btn-danger" onclick="cancelNpo(' + r.id + ',\'' + esc(r.npo_no) + '\',\'' + (isPo ? 'po' : 'old') + '\')">ยกเลิกใบ</button>';
         }
         var notes = [];
@@ -246,6 +203,35 @@
     }).withFailureHandler(function (e) { $('list').innerHTML = '<tr><td colspan="7" class="empty">' + esc(e.message) + '</td></tr>'; }).WASTE_npoList(pid);
   }
 
+  // ตรวจข้อมูลทุกเที่ยวใน PO ก่อนออก PDF
+  window.reviewPo = function (id) {
+    $('reviewCard').style.display = '';
+    $('rvTitle').textContent = 'ตรวจข้อมูล — กำลังโหลด...';
+    $('rvList').innerHTML = ''; $('rvActions').innerHTML = ''; $('rvHead').innerHTML = '';
+    run().withSuccessHandler(function (d) {
+      var po = d.po, open = po.status === 'open', full = po.used >= po.quota;
+      $('rvTitle').textContent = 'ตรวจข้อมูล PO ' + po.npoNo + ' · ' + po.truckType;
+      var warns = d.rows.filter(function (x) { return x.warnDetail; }).length;
+      $('rvHead').innerHTML = '<b>' + esc(po.project) + '</b><br>' + po.used + '/' + po.quota + ' เที่ยว · รวม <b>' + money(d.total) + ' บาท</b>' +
+        (warns ? ' · <span class="warn-tag">⚠️ บิลน่าสงสัย ' + warns + ' เที่ยว</span>' : '') +
+        '<br><span class="muted">กดรูปเพื่อดูขนาดเต็ม · เที่ยวที่ผิดให้แก้ที่หน้าบันทึกขยะ (แท็บแก้ไข/ลบ) ก่อนออก PDF</span>';
+      $('rvList').innerHTML = d.rows.length ? d.rows.map(function (x, i) {
+        var th = [x.p1, x.p2, x.p3, x.p4].map(function (u, k) {
+          return u ? '<a class="thumb" href="' + esc(u) + '" target="_blank" title="' + ['หน้ารถ', 'ขยะบนรถ', 'ก่อนคลุมผ้า', 'บิล'][k] + '"><img src="' + esc(u) + '" loading="lazy"></a>' : '';
+        }).join('');
+        return '<tr class="' + (x.warnDetail ? 'warn-row' : '') + '"><td>' + (i + 1) + '</td><td>' + esc(x.date) + '</td><td>' + esc(x.location) + '</td><td>' + esc(x.timeIn) +
+          '</td><td>' + esc(x.timeOut) + '</td><td><b>' + esc(x.billNo) + '</b></td><td>' + esc(x.plateNo) + '</td><td>' + esc(x.recorder) +
+          (x.createdBy ? '<div class="muted">' + esc(x.createdBy) + '</div>' : '') + '</td><td>' + money(x.cost) + '</td><td>' + th + '</td></tr>' +
+          (x.warnDetail ? '<tr class="po-note"><td colspan="10"><span class="warn-tag">⚠️ ยืนยันโดย ' + esc(x.warnBy) + '</span> ' + esc(x.warnDetail) + '</td></tr>' : '');
+      }).join('') : '<tr><td colspan="10" class="empty">ยังไม่มีเที่ยวใน PO นี้</td></tr>';
+      $('rvActions').innerHTML = open
+        ? (full ? '<button class="btn btn-main" onclick="issuePo(' + po.id + ',false)">ตรวจแล้ว — ออก PDF</button>'
+                : (po.used ? '<button class="btn btn-line" onclick="issuePo(' + po.id + ',true)">ปิด PO ก่อนครบ แล้วออก PDF</button> <span class="muted">PO ยังไม่ครบ (' + po.used + '/' + po.quota + ')</span>' : ''))
+        : '<button class="btn btn-line" onclick="openPdf(' + po.id + ')">เปิด PDF</button> <span class="muted">ออก PDF แล้ว</span>';
+      $('reviewCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }).withFailureHandler(function (e) { $('rvTitle').textContent = e.message; }).WASTE_poTrips(id);
+  };
+
   window.issuePo = function (id, early) {
     var r = listRows.filter(function (x) { return x.id === id; })[0]; if (!r) return;
     var reason = '';
@@ -259,7 +245,7 @@
     hubToast('กำลังสร้าง PDF (อาจใช้เวลา 1-2 นาที)...', 4000);
     run().withSuccessHandler(function (x) {
       if (win && !win.closed) win.location.href = x.pdfUrl; else window.open(x.pdfUrl, '_blank');
-      hubToast('ออก PDF ของ PO ' + r.npo_no + ' แล้ว'); loadOptions(); loadPoInfo();
+      hubToast('ออก PDF ของ PO ' + r.npo_no + ' แล้ว'); loadOptions(); if ($('reviewCard').style.display !== 'none') reviewPo(id);
     }).withFailureHandler(function (e) { if (win && !win.closed) win.close(); hubToast(e.message, 6000); })
       .WASTE_poIssue({ npoId: id, early: early, reason: reason.trim() });
   };
@@ -271,7 +257,7 @@
     $('eRecv').value = r.receiver_name || ''; $('eAppr').value = r.approver_name || ''; $('eMsg').textContent = '';
     $('eSave').onclick = function () {
       $('eSave').disabled = true;
-      run().withSuccessHandler(function () { $('eSave').disabled = false; $('editBg').style.display = 'none'; hubToast('บันทึก PO แล้ว'); loadOptions(); loadPoInfo(); })
+      run().withSuccessHandler(function () { $('eSave').disabled = false; $('editBg').style.display = 'none'; hubToast('บันทึก PO แล้ว'); loadOptions(); })
         .withFailureHandler(function (e) { $('eSave').disabled = false; $('eMsg').textContent = e.message; })
         .WASTE_poUpdate({ npoId: id, npoNo: $('eNo').value.trim(), quota: $('eQuota').value, receiverName: $('eRecv').value.trim(), approverName: $('eAppr').value.trim() });
     };
@@ -292,18 +278,11 @@
     var reason = prompt(text + '\n\nเหตุผลที่ยกเลิก:');
     if (reason === null) return;
     if (!reason.trim()) { hubToast('กรุณาระบุเหตุผล'); return; }
-    run().withSuccessHandler(function () { hubToast('ยกเลิกแล้ว'); loadOptions(); loadPoInfo(); })
+    run().withSuccessHandler(function () { hubToast('ยกเลิกแล้ว'); loadOptions(); $('reviewCard').style.display = 'none'; })
       .withFailureHandler(function (e) { hubToast(e.message, 5000); }).WASTE_npoCancel({ npoId: id, reason: reason.trim() });
   };
 
-  function fillNames() {   // ชื่อท้ายใบ: ใช้ชื่อครั้งล่าสุดของโครงการนี้
-    var id = Number($('project').value);
-    var po = projectOpts.filter(function (x) { return x.id === id; })[0] || {};
-    $('receiverName').value = po.lastReceiver || '';
-    $('approverName').value = po.lastApprover || '';
-  }
-  $('project').onchange = function () { fillNames(); loadPoInfo(); loadList(); };
-  $('truck').onchange = loadPoInfo;
+  $('project').onchange = function () { $('reviewCard').style.display = 'none'; loadList(); };
   $('editBg').onclick = function (e) { if (e.target === $('editBg')) $('editBg').style.display = 'none'; };
 
   // ---------- ประเภทรถและราคา (admin) ----------

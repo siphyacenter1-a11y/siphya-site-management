@@ -38,6 +38,20 @@
     .po-box.none { border-color: #f5c6cb; background: #fff5f5; color: #9b2c2c; }
     .po-bar { height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden; margin-top: 6px; }
     .po-bar > div { height: 100%; background: #2d6a4f; } .po-box.warn .po-bar > div { background: #dd6b20; }
+    .po-empty { color: #8c9689; text-align: center; padding: 14px; font-size: 13px; }
+    .po-card { display: block; width: 100%; text-align: left; background: #fff; border: 1.5px solid #dce1d8; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer; font: inherit; color: #1e3a29; }
+    .po-card:hover { border-color: #2d6a4f; }
+    .po-card.last { border-color: #2d6a4f; box-shadow: 0 0 0 2px #d8ecdf; }
+    .po-card.warn { border-color: #f6c98b; } .po-card[disabled] { opacity: .55; cursor: not-allowed; background: #f7f7f7; }
+    .po-card .h { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; font-size: 15px; }
+    .po-card .s { font-size: 12.5px; color: #4a5568; margin-top: 2px; }
+    .po-new-btn { background: none; border: 1.5px dashed #2d6a4f; color: #2d6a4f; border-radius: 10px; padding: 9px 14px; font-weight: 700; width: 100%; cursor: pointer; font: inherit; font-weight: 700; }
+    .po-open-btn { background: #2d6a4f; color: #fff; border: 0; border-radius: 10px; padding: 10px 18px; font-weight: 700; cursor: pointer; font: inherit; font-weight: 700; }
+    #poNewForm { margin-top: 12px; border-top: 1px solid #e2e8f0; padding-top: 12px; }
+    .po-sel { display: flex; align-items: center; gap: 10px; justify-content: space-between; background: #eef7f1; border: 1.5px solid #2d6a4f; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; font-size: 14px; color: #1e3a29; }
+    .po-sel.warn { background: #fff6e8; border-color: #dd6b20; color: #7a4a06; }
+    .po-sel button { background: #fff; border: 1.5px solid #2d6a4f; color: #2d6a4f; border-radius: 8px; padding: 6px 12px; font-weight: 700; cursor: pointer; font: inherit; font-weight: 700; white-space: nowrap; }
+    #tabForm.no-po #form, #tabForm.no-po #draftBanner { display: none !important; }
     .po-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
     .po-tbl th { text-align: left; font-size: 12px; color: #2d6a4f; padding: 6px 8px; background: #f0f4ee; }
     .po-tbl td { padding: 7px 8px; border-top: 1px solid #edf0eb; vertical-align: middle; }
@@ -157,6 +171,36 @@
 
   <!-- TAB 1: FORM -->
   <div id="tabForm" class="tab-content active">
+
+    <!-- ขั้นที่ 0: เลือกไซต์ → เลือก PO ก่อนกรอก -->
+    <div id="poPick">
+      <div class="card">
+        <div class="card-title"><span class="badge">1</span> เลือกไซต์</div>
+        <select id="pickProject"><option value="">กำลังโหลด...</option></select>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="badge">2</span> เลือก PO ที่จะบันทึกเที่ยว</div>
+        <div id="poCards"><div class="po-empty">เลือกไซต์ก่อน</div></div>
+        <button type="button" class="po-new-btn" id="poNewToggle">+ เปิด PO ใหม่</button>
+        <div id="poNewForm" style="display:none">
+          <div class="row">
+            <div class="col form-group"><label>ประเภทรถ</label><select id="pkTruck"></select></div>
+            <div class="col form-group"><label>จำนวนเที่ยวตาม PO</label><input type="number" id="pkQuota" min="1" max="5000" placeholder="เช่น 50"></div>
+          </div>
+          <div class="form-group"><label>เลข PO (ใช้เป็นเลขบนใบ NPO)</label><input id="pkNo" inputmode="numeric" placeholder="เช่น 6206284"></div>
+          <div class="row">
+            <div class="col form-group"><label>ชื่อผู้รับวางบิล (ท้ายใบ)</label><input id="pkRecv" placeholder="เว้นว่าง = เขียนมือ"></div>
+            <div class="col form-group"><label>ชื่อผู้อนุมัติ (ท้ายใบ)</label><input id="pkAppr" placeholder="เว้นว่าง = เขียนมือ"></div>
+          </div>
+          <button type="button" class="po-open-btn" id="pkOpen">เปิด PO</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="poSelBar" class="po-sel" style="display:none">
+      <div id="poSelText"></div>
+      <button type="button" onclick="changePo()">เปลี่ยน PO</button>
+    </div>
 
     <div class="draft-banner" id="draftBanner">
       <span>💾 พบข้อมูลที่กรอกค้างไว้ (อาจเน็ตหลุดตอนก่อนหน้า) ต้องการกู้คืนหรือไม่?</span>
@@ -854,6 +898,7 @@ function resetFormUI() {
   [1, 2, 3, 4].forEach(i => setPhotoPreview(i, null));
   updateProgressBar();
   $('date').value = '';
+  applyPoLock();
 }
 
 function startEdit(id) {
@@ -861,6 +906,7 @@ function startEdit(id) {
     .withSuccessHandler(function(r) {
       resetFormUI();
       editId = r.id;
+      showFormForEdit();
       editPhotos = [r.photo1Url, r.photo2Url, r.photo3Url, r.photo4Url];
       if (!Array.from($('project').options).some(o => o.value === r.project)) $('project').add(new Option(r.project, r.project));
       $('project').value = r.project;
@@ -891,6 +937,7 @@ function cancelEdit(silent) {
   $('editBanner').style.display = 'none';
   $('saveBtn').textContent = '💾 บันทึกข้อมูล';
   resetFormUI();
+  applyPoState();
   if (!silent) switchTab('edit');
 }
 
@@ -1171,6 +1218,7 @@ function handleFormSubmit(e) {
   }
 
   const formData = {
+    poId: (!editId && selPo) ? selPo.id : null,
     project: $('project').value,
     date: toDMY($('date').value), // แปลง ปปปป-ดด-วว -> วว/ดด/ปปปป ก่อนส่ง (ห้ามส่งแบบเดิม วันที่จะเลื่อน)
     location: $('location').value,
@@ -1240,6 +1288,7 @@ function handleFormSubmit(e) {
         if (res && res.success === false) {
           alert('⚠️ ' + (res.message || 'บันทึกไม่สำเร็จ กรุณาตรวจสอบข้อมูลแล้วลองใหม่'));
           resetBtn();
+          if (res.poGone) changePo();
           return;
         }
 
@@ -1267,6 +1316,11 @@ function handleFormSubmit(e) {
 
         updateProgressBar();
         $('date').value = ''; // ให้เลือกวันที่ตามบิลใหม่ทุกครั้ง
+        applyPoLock();
+        if (res && res.po && selPo) {
+          selPo.used = res.po.used; selPo.warn = res.po.warn; selPo.full = res.po.full;
+          if (res.po.full) changePo(); else renderPoBar();
+        }
       })
       .withFailureHandler(function(err) {
         isSubmitting = false;
@@ -1321,7 +1375,7 @@ function poPct(used, quota) { return quota ? Math.min(100, Math.round(used * 100
 function refreshPoBox() {
   const box = $('poBox'), proj = $('project').value, truck = $('truckSelect').value;
   if (!box) return;
-  if (!proj || !truck) { box.style.display = 'none'; return; }
+  if (!editId || !proj || !truck) { box.style.display = 'none'; return; }   // ตอนกรอกใหม่ใช้แถบ PO ที่เลือกด้านบนแทน
   google.script.run.withSuccessHandler(function(r) {
     box.style.display = '';
     const c = r.current;
@@ -1340,6 +1394,110 @@ function refreshPoBox() {
   }).withFailureHandler(function() { box.style.display = 'none'; }).WASTE_poStatus(proj, truck);
 }
 ['project', 'truckSelect'].forEach(id => { if ($(id)) $(id).addEventListener('change', refreshPoBox); });
+
+// ---------- เลือกไซต์ → เลือก PO ก่อนกรอก ----------
+let selPo = null, pickOpts = null;
+const PO_SITE_KEY = 'waste_po_site', PO_LAST_KEY = 'waste_po_last';
+function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+function loadPoPicker() {
+  google.script.run.withSuccessHandler(function(o) {
+    pickOpts = o;
+    const sel = $('pickProject'), keep = sel.value || lsGet(PO_SITE_KEY);
+    sel.innerHTML = '<option value="">-- เลือกไซต์ --</option>' + o.projects.map(p => '<option value="' + escapeHtml(p.name) + '">' + escapeHtml(p.name) + '</option>').join('');
+    if (keep && o.projects.some(p => p.name === keep)) sel.value = keep;
+    $('pkTruck').innerHTML = (o.trucks || []).map(t => '<option>' + escapeHtml(t) + '</option>').join('');
+    fillPoNames();
+    loadPoCards();
+  }).withFailureHandler(function(e) { $('poCards').innerHTML = '<div class="po-empty">' + escapeHtml(e.message) + '</div>'; }).WASTE_npoOptions();
+}
+function fillPoNames() {
+  const p = pickOpts && pickOpts.projects.find(x => x.name === $('pickProject').value);
+  $('pkRecv').value = p ? p.lastReceiver || '' : ''; $('pkAppr').value = p ? p.lastApprover || '' : '';
+}
+function loadPoCards() {
+  const site = $('pickProject').value, box = $('poCards');
+  if (!site) { box.innerHTML = '<div class="po-empty">เลือกไซต์ก่อน</div>'; return; }
+  box.innerHTML = '<div class="po-empty">กำลังโหลด...</div>';
+  google.script.run.withSuccessHandler(function(r) {
+    const open = (r.rows || []).filter(x => x.status === 'open');
+    if (!open.length) { box.innerHTML = '<div class="po-empty">ยังไม่มี PO ที่เปิดอยู่ของไซต์นี้ — กด "+ เปิด PO ใหม่" ด้านล่าง</div>'; return; }
+    const last = Number(lsGet(PO_LAST_KEY));
+    window._poOpenList = open;
+    box.innerHTML = open.map(x => {
+      const p = poPct(x.used, x.quota);
+      return '<button type="button" class="po-card' + (x.warn && !x.full ? ' warn' : '') + (x.id === last && !x.full ? ' last' : '') + '"' +
+        (x.full ? ' disabled' : '') + ' onclick="selectPo(' + x.id + ')">' +
+        '<div class="h"><span>PO ' + escapeHtml(x.npoNo) + ' · ' + escapeHtml(x.truckType) + '</span><span>' + x.used + '/' + x.quota + '</span></div>' +
+        '<div class="s">' + (x.full ? '⛔ ครบแล้ว — รอธุรการออก PDF' : x.warn ? '⚠️ ใกล้ครบ — เหลือ ' + (x.quota - x.used) + ' เที่ยว' : 'เหลือ ' + (x.quota - x.used) + ' เที่ยว') +
+        (x.id === last && !x.full ? ' · ใช้ล่าสุด' : '') + '</div>' +
+        '<div class="po-bar"><div style="width:' + p + '%;background:' + (x.full ? '#c53030' : x.warn ? '#dd6b20' : '#2d6a4f') + '"></div></div></button>';
+    }).join('');
+  }).withFailureHandler(function(e) { box.innerHTML = '<div class="po-empty">' + escapeHtml(e.message) + '</div>'; }).WASTE_poByProject(site);
+}
+function selectPo(id) {
+  const x = (window._poOpenList || []).find(p => p.id === id);
+  if (!x || x.full) return;
+  selPo = Object.assign({}, x);
+  lsSet(PO_LAST_KEY, String(id)); lsSet(PO_SITE_KEY, x.project);
+  applyPoState();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function changePo() {
+  selPo = null;
+  applyPoState();
+  loadPoCards();
+}
+// ล็อกไซต์+ประเภทรถตาม PO ที่เลือก (ตอนกรอกใหม่)
+function applyPoLock() {
+  const lock = !!selPo && !editId;
+  if (lock) {
+    if (!Array.from($('project').options).some(o => o.value === selPo.project)) $('project').add(new Option(selPo.project, selPo.project));
+    $('project').value = selPo.project;
+    ensureTruckOption(selPo.truckType);
+    $('truckSelect').value = selPo.truckType;
+  }
+  $('project').disabled = lock; $('truckSelect').disabled = lock;
+}
+function renderPoBar() {
+  if (!selPo) return;
+  const left = selPo.quota - selPo.used;
+  $('poSelBar').className = 'po-sel' + (selPo.warn ? ' warn' : '');
+  $('poSelText').innerHTML = '🧾 กำลังบันทึกเข้า <b>PO ' + escapeHtml(selPo.npoNo) + '</b> · ' + escapeHtml(selPo.project) + ' · ' + escapeHtml(selPo.truckType) +
+    '<br>ใช้แล้ว <b>' + selPo.used + '/' + selPo.quota + '</b> เที่ยว' + (selPo.warn ? ' — ⚠️ <b>ใกล้ครบ</b> เหลือ ' + left + ' เที่ยว แจ้งธุรการเตรียม PO ใหม่' : ' · เหลือ ' + left + ' เที่ยว');
+}
+function applyPoState() {
+  const tab = $('tabForm');
+  if (editId) { tab.classList.remove('no-po'); $('poPick').style.display = 'none'; $('poSelBar').style.display = 'none'; applyPoLock(); return; }
+  if (selPo) {
+    tab.classList.remove('no-po'); $('poPick').style.display = 'none'; $('poSelBar').style.display = 'flex'; renderPoBar();
+  } else {
+    tab.classList.add('no-po'); $('poPick').style.display = ''; $('poSelBar').style.display = 'none';
+  }
+  applyPoLock();
+  refreshPoBox();
+}
+function showFormForEdit() { applyPoState(); }
+
+$('pickProject').addEventListener('change', function() { lsSet(PO_SITE_KEY, this.value); fillPoNames(); loadPoCards(); });
+$('poNewToggle').addEventListener('click', function() { const f = $('poNewForm'); f.style.display = f.style.display === 'none' ? '' : 'none'; });
+$('pkOpen').addEventListener('click', function() {
+  const site = $('pickProject').value, no = $('pkNo').value.trim(), q = Number($('pkQuota').value), truck = $('pkTruck').value;
+  if (!site) return alert('กรุณาเลือกไซต์');
+  if (!no) return alert('กรุณากรอกเลข PO');
+  if (!(q >= 1)) return alert('กรุณากรอกจำนวนเที่ยวตาม PO');
+  if (!confirm('เปิด PO ' + no + '\n' + site + ' · ' + truck + ' · ' + q + ' เที่ยว ?')) return;
+  const btn = this; btn.disabled = true;
+  google.script.run.withSuccessHandler(function() {
+    btn.disabled = false; $('pkNo').value = ''; $('pkQuota').value = ''; $('poNewForm').style.display = 'none';
+    alert('✅ เปิด PO ' + no + ' แล้ว — กดเลือก PO เพื่อเริ่มบันทึก');
+    loadPoPicker();
+  }).withFailureHandler(function(e) { btn.disabled = false; alert('⚠️ ' + e.message); })
+    .WASTE_poOpen({ projectName: site, truckType: truck, npoNo: no, quota: q, receiverName: $('pkRecv').value.trim(), approverName: $('pkAppr').value.trim() });
+});
+$('tabForm').classList.add('no-po');
+loadPoPicker();
 
 function loadPoDash(proj) {
   const box = $('poDash');
