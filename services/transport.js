@@ -257,6 +257,16 @@ async function TRANSPORT_saveRows(projectCode, rows) {
   return { saved };
 }
 
+// เอาใบเบิกออกจากแถว (กรณีแนบผิดแถว) — ล้างเลขที่ใบเบิกของแถวนั้น ไฟล์ยังเก็บในระบบ แถวอื่นที่ใช้ใบเดียวกันไม่กระทบ
+async function TRANSPORT_unlinkDoc(projectCode, rowId) {
+  const code = codeOf(projectCode);
+  const u = await sitePool.query(
+    `UPDATE material_transport_logs SET doc_no = NULL, updated_at = NOW(), updated_by = $1
+      WHERE id = $2 AND project_code = $3 RETURNING id`, [userName(this), Number(rowId) || 0, code]);
+  if (!u.rowCount) throw new UserError('ไม่พบแถวนี้ (อาจถูกลบไปแล้ว) กรุณาโหลดใหม่');
+  return { success: true };
+}
+
 // ลบ = ย้ายทั้งแถวไปถังขยะ (transport_deleted_rows) แล้วลบจากตารางหลัก → กู้คืนได้ เก็บชื่อผู้ลบ
 async function TRANSPORT_deleteRows(projectCode, ids) {
   const code = codeOf(projectCode);
@@ -394,7 +404,7 @@ module.exports = {
   STATUS1, STATUS2, cellText, statusOf, status2Of,
   functions: {
     TRANSPORT_getProjects, TRANSPORT_getReportMeta, TRANSPORT_getLogData,
-    TRANSPORT_entryData, TRANSPORT_getMaster, TRANSPORT_saveMaster, TRANSPORT_saveRows, TRANSPORT_deleteRows,
+    TRANSPORT_entryData, TRANSPORT_getMaster, TRANSPORT_saveMaster, TRANSPORT_saveRows, TRANSPORT_deleteRows, TRANSPORT_unlinkDoc,
     TRANSPORT_listDeleted, TRANSPORT_restoreRows,
     TRANSPORT_listProjects, TRANSPORT_saveProject, TRANSPORT_saveBuildings
   }

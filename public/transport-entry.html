@@ -48,6 +48,8 @@
     .docbtn { display: inline-block; vertical-align: middle; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 3px 7px; margin-left: 3px; cursor: pointer; font-size: 13px; text-decoration: none; color: inherit; }
     .docbtn:disabled { opacity: .35; cursor: not-allowed; }
     .docbtn.has { border-color: #2d6a4f; background: #e9f5ee; }
+    .docbtn.unlink { color: #c53030; padding: 3px 6px; }
+    .docbtn.unlink:hover { border-color: #c53030; background: #fff5f5; }
     #docReport { white-space: pre-line; font-size: 13px; line-height: 1.6; max-height: 50vh; overflow: auto; } .w-st { min-width: 185px; }
     td.item { white-space: normal; min-width: 230px; max-width: none; line-height: 1.3; padding: 4px 6px; } .w-note { min-width: 140px; } .w-wh { min-width: 90px; }
     .more { margin: 10px 0; text-align: center; }
@@ -241,7 +243,8 @@
       '<td class="w-req"><input data-k="requester" list="dlReq" value="' + esc(r.requester) + '"></td>' +
       '<td class="w-note"><input data-k="note" value="' + esc(r.note) + '"></td>' +
       '<td class="w-doc"><input data-k="docNo" value="' + esc(r.docNo) + '">' +
-        (r.hasDoc && !r.dirty ? '<a class="docbtn has" target="_blank" title="เปิดใบเบิก" href="/api/transport-doc/' + encodeURIComponent(S.code) + '/' + encodeURIComponent(r.docNo) + '">📄</a>' : '') +
+        (r.hasDoc && !r.dirty ? '<a class="docbtn has" target="_blank" title="เปิดใบเบิก" href="/api/transport-doc/' + encodeURIComponent(S.code) + '/' + encodeURIComponent(r.docNo) + '">📄</a>' +
+          '<button type="button" class="docbtn unlink" data-unlink="' + idx + '" title="เอาใบเบิกออกจากแถวนี้ (แนบผิดแถว)">✕</button>' : '') +
         '<button type="button" class="docbtn" data-attach="' + idx + '"' + (r.id && !r.dirty ? ' title="แนบ/เปลี่ยนไฟล์ PDF ใบเบิกของแถวนี้"' : ' disabled title="บันทึกแถวก่อน แล้วจึงแนบไฟล์"') + '>📎</button></td></tr>';
   }
   function visibleRows() {
@@ -416,6 +419,18 @@
     var b = e.target.closest('[data-attach]'); if (!b || b.disabled) return;
     attachRow = S.rows[+b.getAttribute('data-attach')];
     $('docOne').value = ''; $('docOne').click();
+  });
+  // เอาใบเบิกออกจากแถว (✕)
+  $('tb').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-unlink]'); if (!b) return;
+    var r = S.rows[+b.getAttribute('data-unlink')]; if (!r || !r.id) return;
+    if (!confirm('เอาใบเบิก ' + r.docNo + ' ออกจากแถว ' + r.no + ' ?\n(ไฟล์ยังอยู่ในระบบ แถวอื่นที่ใช้ใบนี้ไม่กระทบ — แนบใบที่ถูกใหม่ได้ด้วย 📎)')) return;
+    var old = r.docNo;
+    run().withSuccessHandler(function () {
+      hubToast('เอาใบเบิก ' + old + ' ออกจากแถว ' + r.no + ' แล้ว');
+      if (dirtyCount()) { r.docNo = ''; r.hasDoc = false; render(); msg('เอาใบเบิก ' + old + ' ออกแล้ว', true); }
+      else load(S.code, 'เอาใบเบิก ' + old + ' ออกจากแถว ' + r.no + ' แล้ว');
+    }).withFailureHandler(function (err) { msg(err.message); }).TRANSPORT_unlinkDoc(S.code, r.id);
   });
   $('docOne').onchange = function () {
     var f = this.files[0], r = attachRow; if (!f || !r) return;
