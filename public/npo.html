@@ -152,11 +152,13 @@
     run().withSuccessHandler(function (o) {
       projectOpts = o.projects;
       if (o.isAdmin) { $('truckCard').style.display = ''; loadTrucks(); }
-      var p = $('project'), keep = p.value;
-      p.innerHTML = '<option value="">-- เลือกโครงการ --</option>' + o.projects.map(function (x) {
+      var p = $('project'), keep = p.value, one = o.projects.length === 1;
+      // มีไซต์เดียว (ธุรการที่ admin ให้ดูแลไซต์เดียว) → เลือกไซต์นั้นให้เลย ไม่ต้องกดเลือก
+      p.innerHTML = (one ? '' : '<option value="">-- เลือกโครงการ --</option>') + o.projects.map(function (x) {
         return '<option value="' + x.id + '">' + esc(x.name) + '</option>';
       }).join('');
-      if (keep) p.value = keep;
+      if (one) p.value = String(o.projects[0].id);
+      else if (keep) p.value = keep;
       loadList();
     }).withFailureHandler(function (e) { showMsg(e.message); }).WASTE_npoOptions();
   }
