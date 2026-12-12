@@ -47,7 +47,15 @@ async function USERS_list() {
   const pins = (await sitePool.query(
     `SELECT id, role, COALESCE(site_code, '') AS "siteCode", COALESCE(label, '') AS label, active
        FROM checklist_pins WHERE user_id IS NULL ORDER BY role, id`)).rows;
-  return { users, pins, projects: PROJECTS };
+  // ไซต์ระบบขยะที่แต่ละคนดูแล (ว่าง = ทุกไซต์) — ยังไม่ได้ migrate_waste ก็ไม่พัง
+  let wasteProjects = [];
+  try {
+    wasteProjects = (await sitePool.query('SELECT id, name FROM projects ORDER BY name')).rows;
+    const ws = (await sitePool.query('SELECT id, waste_project_ids AS ids FROM users')).rows;
+    const wm = {}; ws.forEach(r => { wm[r.id] = (r.ids || []).map(Number); });
+    users.forEach(u => { u.wasteSites = wm[u.id] || []; });
+  } catch (e) { users.forEach(u => { u.wasteSites = []; }); }
+  return { users, pins, projects: PROJECTS, wasteProjects };
 }
 
 // สิทธิ์ลงนามจากหน้าเว็บ → [{ role, siteCode }] ที่ถูกต้องและไม่ซ้ำ
@@ -111,6 +119,13 @@ async function USERS_save(req) {
       await client.query(
         `UPDATE users SET full_name = $2, role = $3, password_hash = COALESCE($4, password_hash) WHERE id = $1`,
         [user.id, fullName, acct, pw ? await bcrypt.hash(pw, 10) : null]);
+    }
+
+    // ไซต์ระบบขยะที่ดูแล: ว่าง = ทุกไซต์ (admin เห็นทุกไซต์เสมอ ไม่เก็บ)
+    if (Array.isArray(req.wasteSites)) {
+      const ids = [...new Set(req.wasteSites.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 200);
+      await client.query('UPDATE users SET waste_project_ids = $2 WHERE id = $1',
+        [user.id, acct === 'admin' || !ids.length ? null : ids]);
     }
 
     // สิทธิ์ลงนาม: แทนที่ทั้งชุด (ประวัติการลงนามเก็บชื่อไว้แล้ว ไม่กระทบ)

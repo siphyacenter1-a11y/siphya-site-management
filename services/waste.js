@@ -113,6 +113,29 @@ async function ensureProject(client, name, create = true) {
   return (await client.query('INSERT INTO projects (name) VALUES ($1) RETURNING id', [name])).rows[0].id;
 }
 
+// ---------- สิทธิ์ไซต์ (ธุรการแต่ละคนเห็นเฉพาะไซต์ที่ admin ติ๊กให้ในหน้า /users) ----------
+// คืน null = ทุกไซต์ (admin / ยังไม่ได้ติ๊ก) · หรือ [project_id, ...] — อ่านจากฐานข้อมูลทุกครั้ง แก้แล้วมีผลทันที
+async function wasteScope(ctx) {
+  const u = ctx && ctx.user;
+  if (!u || u.role === 'admin') return null;
+  try {
+    const r = (await sitePool.query('SELECT role, waste_project_ids AS ids FROM users WHERE id = $1', [u.id])).rows[0];
+    if (!r || r.role === 'admin' || !r.ids || !r.ids.length) return null;
+    return r.ids.map(Number);
+  } catch (e) { return null; } // ยังไม่ได้ migrate
+}
+const NO_SITE = 'คุณไม่มีสิทธิ์ในไซต์นี้ — ถ้าต้องใช้ ให้ admin เพิ่มไซต์ให้ที่หน้าจัดการผู้ใช้';
+function inScope(scope, projectId) { return !scope || scope.includes(Number(projectId)); }
+async function requireSite(ctx, projectId) {
+  const scope = await wasteScope(ctx);
+  if (!inScope(scope, projectId)) throw new UserError(NO_SITE);
+  return scope;
+}
+async function requirePoSite(ctx, npoId) {
+  const r = (await sitePool.query('SELECT project_id FROM npo_reports WHERE id = $1', [Number(npoId) || 0])).rows[0];
+  if (r) await requireSite(ctx, r.project_id);
+}
+
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // ============================================================
@@ -120,7 +143,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&am
 // ============================================================
 
 async function WASTE_getProjects() {
-  const r = await sitePool.query('SELECT name FROM projects ORDER BY id');
+  const r = await sitePool.query('SELECT name FROM projects WHERE ($1::int[] IS NULL OR id = ANY($1)) ORDER BY id', [await wasteScope(this)]);
   return r.rows.map(x => x.name).filter(Boolean);
 }
 
@@ -292,12 +315,14 @@ async function WASTE_saveData(data) {
   if (bad) return { success: false, message: bad };
   const date = parseDate(data.date);
   const by = userName(this);
+  const scope = await wasteScope(this);
 
   return withTx(async client => {
     const truck = await truckInfo(client, str(data.truck));
     if (!truck) return { success: false, message: 'ประเภทรถไม่ถูกต้อง: ' + str(data.truck) };
 
     const projectId = await ensureProject(client, str(data.project, 200), false);
+    if (!inScope(scope, projectId)) return { success: false, message: NO_SITE };
 
     // กันบันทึกซ้ำ: โครงการ + เลขบิล + ทะเบียน ซ้ำกับที่มีอยู่ (ล็อกตามโครงการกันกดซ้ำพร้อมกัน)
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['waste_' + projectId]);
@@ -373,6 +398,8 @@ async function WASTE_listRecords(opts) {
   const params = [];
   const where = [];
   if (str(o.project)) { params.push(str(o.project, 200)); where.push(`p.name = $${params.length}`); }
+  const scope = await wasteScope(this);
+  if (scope) { params.push(scope); where.push(`w.project_id = ANY($${params.length})`); }
   if (str(o.q)) {
     params.push('%' + str(o.q, 50).toLowerCase() + '%');
     where.push(`(LOWER(w.bill_no) LIKE $${params.length} OR LOWER(w.plate_no) LIKE $${params.length} OR LOWER(w.recorder) LIKE $${params.length})`);
@@ -384,8 +411,9 @@ async function WASTE_listRecords(opts) {
 }
 
 async function WASTE_getRecord(id) {
-  const r = await sitePool.query(`${RECORD_SELECT} WHERE w.id = $1`, [Number(id) || 0]);
-  if (!r.rows.length) throw new UserError('ไม่พบรายการนี้ (อาจถูกลบไปแล้ว)');
+  const r = await sitePool.query(`${RECORD_SELECT} WHERE w.id = $1 AND ($2::int[] IS NULL OR w.project_id = ANY($2))`,
+    [Number(id) || 0, await wasteScope(this)]);
+  if (!r.rows.length) throw new UserError('ไม่พบรายการนี้ (อาจถูกลบไปแล้ว หรือเป็นไซต์ที่คุณไม่มีสิทธิ์)');
   return r.rows[0];
 }
 
@@ -418,14 +446,17 @@ function snapDate(v) {
 async function WASTE_updateRecord(id, data) {
   const rid = Number(id) || 0;
   const by = userName(this);
+  const scope = await wasteScope(this);
   return withTx(async client => {
     const old = await lockEditable(client, rid, 'แก้ไข');
+    if (!inScope(scope, old.project_id)) throw new UserError(NO_SITE);
     const keep = [old.photo_front_url, old.photo_waste_url, old.photo_canvas_url, old.photo_bill_url];
     const bad = validateForm(data, keep);
     if (bad) throw new UserError(bad);
     const truck = await truckInfo(client, str(data.truck));
     if (!truck) throw new UserError('ประเภทรถไม่ถูกต้อง: ' + str(data.truck));
     const projectId = await ensureProject(client, str(data.project, 200), false);
+    if (!inScope(scope, projectId)) throw new UserError(NO_SITE);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['waste_' + projectId]);
     const dup = await client.query(
       'SELECT 1 FROM waste_records WHERE project_id = $1 AND bill_no = $2 AND plate_no = $3 AND id <> $4 LIMIT 1',
@@ -471,8 +502,10 @@ async function WASTE_updateRecord(id, data) {
 async function WASTE_deleteRecord(id) {
   const rid = Number(id) || 0;
   const by = userName(this);
+  const scope = await wasteScope(this);
   return withTx(async client => {
-    await lockEditable(client, rid, 'ลบ');
+    const old = await lockEditable(client, rid, 'ลบ');
+    if (!inScope(scope, old.project_id)) throw new UserError(NO_SITE);
     await snapshot(client, rid, 'delete', by);
     await client.query('DELETE FROM waste_records WHERE id = $1', [rid]);
     return { success: true };
@@ -591,6 +624,8 @@ async function WASTE_listDeleted(opts) {
   const params = [];
   let where = "h.action = 'delete' AND h.restored_at IS NULL";
   if (str(o.project)) { params.push(str(o.project, 200)); where += ` AND p.name = $${params.length}`; }
+  const scope = await wasteScope(this);
+  if (scope) { params.push(scope); where += ` AND (h.old_data->>'project_id')::int = ANY($${params.length})`; }
   const r = await sitePool.query(
     `SELECT h.id AS "historyId", h.record_id AS id, p.name AS project,
             h.old_data->>'record_date' AS "rawDate",
@@ -613,12 +648,14 @@ async function WASTE_listDeleted(opts) {
 async function WASTE_restoreRecord(historyId) {
   const hid = Number(historyId) || 0;
   const by = userName(this);
+  const scope = await wasteScope(this);
   return withTx(async client => {
     const h = (await client.query(
       "SELECT * FROM waste_record_history WHERE id = $1 AND action = 'delete' FOR UPDATE", [hid])).rows[0];
     if (!h) throw new UserError('ไม่พบรายการที่ลบนี้');
     if (h.restored_at) throw new UserError('รายการนี้กู้คืนไปแล้ว');
     const d = h.old_data;
+    if (!inScope(scope, d.project_id)) throw new UserError(NO_SITE);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['waste_' + d.project_id]);
     const dup = await client.query(
       'SELECT 1 FROM waste_records WHERE project_id = $1 AND bill_no = $2 AND plate_no = $3 LIMIT 1',
@@ -665,7 +702,8 @@ async function WASTE_getDashboardData() {
       FROM waste_records w
       LEFT JOIN projects p ON p.id = w.project_id
       LEFT JOIN npo_reports n ON n.id = w.npo_id AND n.trip_quota IS NOT NULL
-     ORDER BY w.record_date, w.time_in, w.id`);
+     WHERE ($1::int[] IS NULL OR w.project_id = ANY($1))
+     ORDER BY w.record_date, w.time_in, w.id`, [await wasteScope(this)]);
   return { rows: r.rows };
 }
 
@@ -680,7 +718,8 @@ async function WASTE_npoOptions() {
       FROM projects p LEFT JOIN waste_records w ON w.project_id = p.id
       LEFT JOIN LATERAL (SELECT receiver_name, approver_name FROM npo_reports n
                           WHERE n.project_id = p.id ORDER BY n.id DESC LIMIT 1) l ON TRUE
-     GROUP BY p.id, l.receiver_name, l.approver_name ORDER BY p.id`);
+     WHERE ($1::int[] IS NULL OR p.id = ANY($1))
+     GROUP BY p.id, l.receiver_name, l.approver_name ORDER BY p.id`, [await wasteScope(this)]);
   // ประเภทรถที่เปิดใช้ + ที่ปิดแล้วแต่ยังมีเที่ยวค้างออก NPO
   const t = await sitePool.query(
     `SELECT name FROM truck_types t WHERE active
@@ -756,6 +795,7 @@ function checkArgs(projectId, truckType) {
 
 async function WASTE_npoPending(projectId, truckType) {
   checkArgs(projectId, truckType);
+  await requireSite(this, projectId);
   const r = await sitePool.query(
     `SELECT COUNT(*)::int AS n, TO_CHAR(MIN(record_date), 'DD/MM/YYYY') AS oldest
        FROM waste_records WHERE project_id = $1 AND truck_type = $2 AND npo_id IS NULL`,
@@ -765,6 +805,7 @@ async function WASTE_npoPending(projectId, truckType) {
 
 async function WASTE_npoPreview(projectId, truckType, trips) {
   checkArgs(projectId, truckType);
+  await requireSite(this, projectId);
   const n = Math.max(1, Math.min(500, parseInt(trips, 10) || 50));
   const rows = await pendingRows(sitePool, Number(projectId), str(truckType), n, false);
   if (!rows.length) throw new UserError('ไม่มีเที่ยวที่ยังไม่ได้ออก NPO สำหรับโครงการและประเภทรถนี้');
@@ -784,6 +825,7 @@ async function WASTE_npoCreate(req) {
   req = req || {};
   const projectId = Number(req.projectId), truckType = str(req.truckType);
   checkArgs(projectId, truckType);
+  await requireSite(this, projectId);
   const npoNo = str(req.npoNo, 30);
   if (!npoNo) throw new UserError('กรุณากรอกเลข NPO');
   const n = Math.max(1, Math.min(500, parseInt(req.trips, 10) || 50));
@@ -832,8 +874,9 @@ async function WASTE_npoList(projectId) {
             TO_CHAR(n.cancelled_at AT TIME ZONE 'Asia/Bangkok','DD/MM/YYYY HH24:MI') AS cancelled_at,
             p.name AS project
        FROM npo_reports n JOIN projects p ON p.id = n.project_id
-      WHERE ($1::int IS NULL OR n.project_id = $1)
-      ORDER BY (n.status = 'open') DESC, CASE WHEN n.status = 'open' THEN n.id END, n.created_at DESC, n.id DESC`, [Number(projectId) > 0 ? Number(projectId) : null]);
+      WHERE ($1::int IS NULL OR n.project_id = $1) AND ($2::int[] IS NULL OR n.project_id = ANY($2))
+      ORDER BY (n.status = 'open') DESC, CASE WHEN n.status = 'open' THEN n.id END, n.created_at DESC, n.id DESC`,
+    [Number(projectId) > 0 ? Number(projectId) : null, await wasteScope(this)]);
   return r.rows.map(x => Object.assign(x, { warnAt: PO_WARN }));
 }
 
@@ -842,6 +885,7 @@ async function WASTE_npoCancel(req) {
   const id = Number(req.npoId);
   const reason = str(req.reason, 300);
   if (!reason) throw new UserError('กรุณาระบุเหตุผลที่ยกเลิก');
+  await requirePoSite(this, id);
   const by = (this && this.user && (this.user.full_name || this.user.username)) || '';
   let oldPdf = null;
   await withTx(async client => {
@@ -891,6 +935,7 @@ async function WASTE_poOpen(req) {
     if (p) projectId = p.id;
   }
   checkArgs(projectId, truckType);
+  await requireSite(this, projectId);
   const npoNo = str(req.npoNo, 30);
   if (!npoNo) throw new UserError('กรุณากรอกเลข PO');
   const quota = poQuota(req.quota);
@@ -918,6 +963,7 @@ async function WASTE_poUpdate(req) {
   const npoNo = str(req.npoNo, 30);
   if (!npoNo) throw new UserError('กรุณากรอกเลข PO');
   const quota = poQuota(req.quota);
+  await requirePoSite(this, id);
   try {
     return await withTx(async client => {
       const r = await client.query(`SELECT n.status, n.trip_quota, ${PO_USED_SQL} AS used FROM npo_reports n WHERE n.id = $1 FOR UPDATE`, [id]);
@@ -941,6 +987,7 @@ async function WASTE_poIssue(req) {
   const id = Number(req.npoId);
   const early = !!req.early, reason = str(req.reason, 300);
   if (early && reason.length < 3) throw new UserError('กรุณาใส่เหตุผลที่ปิด PO ก่อนครบ');
+  await requirePoSite(this, id);
   const user = userName(this);
   return withTx(async client => {
     const h = (await client.query('SELECT * FROM npo_reports WHERE id = $1 FOR UPDATE', [id])).rows[0];
@@ -975,7 +1022,8 @@ async function WASTE_poStatus(projectName, truckType) {
     `SELECT n.id, n.npo_no, n.truck_type, n.trip_quota, n.status, ${PO_USED_SQL} AS used
        FROM npo_reports n JOIN projects p ON p.id = n.project_id
       WHERE p.name = $1 AND n.truck_type = $2 AND n.status = 'open' AND n.trip_quota IS NOT NULL
-      ORDER BY n.id`, [str(projectName, 200), str(truckType)]);
+        AND ($3::int[] IS NULL OR n.project_id = ANY($3))
+      ORDER BY n.id`, [str(projectName, 200), str(truckType), await wasteScope(this)]);
   const list = r.rows.map(poView);
   const current = list.find(x => !x.full) || null;
   return { list, current, remaining: list.reduce((s, x) => s + Math.max(0, x.quota - x.used), 0), warnAt: PO_WARN };
@@ -992,7 +1040,8 @@ async function WASTE_poByProject(projectName) {
        FROM npo_reports n JOIN projects p ON p.id = n.project_id
        LEFT JOIN truck_types t ON t.name = n.truck_type
       WHERE n.trip_quota IS NOT NULL AND n.status <> 'cancelled' AND ($1 = '' OR p.name = $1)
-      ORDER BY p.name, (n.status = 'open') DESC, CASE WHEN n.status = 'open' THEN n.id END, n.id DESC LIMIT 200`, [str(projectName, 200)]);
+        AND ($2::int[] IS NULL OR n.project_id = ANY($2))
+      ORDER BY p.name, (n.status = 'open') DESC, CASE WHEN n.status = 'open' THEN n.id END, n.id DESC LIMIT 200`, [str(projectName, 200), await wasteScope(this)]);
   // มูลค่า PO = จำนวนเที่ยวตาม PO × ราคาต่อเที่ยว (ราคาปัจจุบันของประเภทรถ + เที่ยวที่ใช้ไปคิดตามราคาจริงที่บันทึก)
   return { rows: r.rows.map(x => Object.assign(poView(x), { project: x.project, createdAt: x.created_at,
     receiverName: x.receiver_name, approverName: x.approver_name, usedCost: x.used_cost,
@@ -1002,6 +1051,7 @@ async function WASTE_poByProject(projectName) {
 // เที่ยวทั้งหมดใน PO (หน้าธุรการตรวจข้อมูลก่อนออก PDF)
 async function WASTE_poTrips(npoId) {
   const id = Number(npoId);
+  await requirePoSite(this, id);
   const h = (await sitePool.query(
     `SELECT n.id, n.npo_no, n.truck_type, n.trip_quota, n.status, p.name AS project, ${PO_USED_SQL} AS used
        FROM npo_reports n JOIN projects p ON p.id = n.project_id WHERE n.id = $1`, [id])).rows[0];
@@ -1021,6 +1071,7 @@ async function WASTE_poTrips(npoId) {
 
 async function WASTE_npoPdf(npoId) {
   const id = Number(npoId);
+  await requirePoSite(this, id);
   const r = await sitePool.query('SELECT status, pdf_path FROM npo_reports WHERE id = $1', [id]);
   if (!r.rows.length) throw new UserError('ไม่พบ NPO นี้');
   if (r.rows[0].status !== 'issued') throw new UserError('NPO นี้ถูกยกเลิกแล้ว');

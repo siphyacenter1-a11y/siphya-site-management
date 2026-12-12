@@ -23,10 +23,12 @@ app.use('/fonts', express.static(path.join(__dirname, 'fonts'), { maxAge: '30d' 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/hub', require('./routes/hub'));
-app.use('/api/transport', require('./routes/transport'));
-app.use('/api/waste', require('./routes/waste'));
-app.use('/api/route', require('./routes/route'));
-app.use('/api/checklist', require('./routes/checklist'));
+// API แบบเก่า (/logs, /add) — หน้าเว็บไม่ได้ใช้แล้ว (ใช้ /api/gas แทน) · เดิมไม่มีการตรวจ login → จำกัดเฉพาะ admin
+const { authenticateToken: legacyAuth, requireAdmin: legacyAdmin } = require('./middleware/auth');
+app.use('/api/transport', legacyAuth, legacyAdmin, require('./routes/transport'));
+app.use('/api/waste', legacyAuth, legacyAdmin, require('./routes/waste'));
+app.use('/api/route', legacyAuth, legacyAdmin, require('./routes/route'));
+app.use('/api/checklist', legacyAuth, legacyAdmin, require('./routes/checklist'));
 app.use('/api/export', require('./routes/export'));
 app.use('/api/gas', require('./routes/gas'));
 app.use('/api/dplan-signed', require('./routes/dplan_signed')); // เปิดใบแผนประจำวันที่ PE/PM ลงนามแล้ว (ต้อง login)

@@ -140,3 +140,6 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 -- เตือนเมื่อรถอยู่ในไซต์ (เวลาออก − เวลาเข้า) น้อยกว่ากี่นาที
 INSERT INTO app_settings (key, value) VALUES ('waste_min_stay', '10') ON CONFLICT (key) DO NOTHING;
+
+-- ไซต์ที่ธุรการแต่ละคนดูแล (ระบบขยะ) — NULL/ว่าง = ทุกไซต์ · admin เห็นทุกไซต์เสมอ (ธ.ค. 2569)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS waste_project_ids INT[];

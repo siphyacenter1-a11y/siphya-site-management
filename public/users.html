@@ -57,6 +57,10 @@
     .grid input, .grid select { width:100%; }
     .sec { margin-top:16px; padding-top:14px; border-top:1px solid var(--line-soft); }
     .sec-t { font-size:13.5px; font-weight:700; margin-bottom:4px; }
+    .ws { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:4px 12px; margin-top:6px; max-height:190px; overflow:auto; }
+    .ws label { display:flex; gap:8px; align-items:flex-start; font-size:13px; padding:4px 2px; cursor:pointer; line-height:1.35; }
+    .ws input { margin-top:2px; flex:none; width:16px; height:16px; }
+    .chip.c-ws { background:#E6F4EC; color:#1E6B47; }
     .types { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin-top:6px; }
     .type { border:1.5px solid var(--line); border-radius:10px; padding:10px; cursor:pointer; font-size:12.5px; color:var(--muted); line-height:1.5; }
     .type b { display:block; font-size:13.5px; color:var(--ink); }
@@ -135,6 +139,12 @@
         </div>
       </div>
 
+      <div class="sec" id="wsSec">
+        <div class="sec-t">ไซต์ที่ดูแล — ระบบติดตามขยะ</div>
+        <div class="note" id="wsNote">ไม่ติ๊ก = เห็นทุกไซต์ · ติ๊กแล้วจะเห็น/บันทึก/ตรวจบิล/ออก PDF ได้เฉพาะไซต์ที่ติ๊ก</div>
+        <div class="ws" id="wsList"></div>
+      </div>
+
       <div class="sec">
         <div class="sec-t">สิทธิ์ลงนามเช็คลิสต์</div>
         <div class="note" id="rightsNote">ไม่ใส่ = ลงนามไม่ได้ · คนเดียวใส่ได้หลายโครงการ</div>
@@ -189,19 +199,39 @@
     var q = $('q').value.trim().toLowerCase();
     var rows = data.users.filter(function(u){
       if(!q) return true;
-      return (u.fullName + ' ' + u.username + ' ' + u.rights.map(rightLabel).join(' ')).toLowerCase().indexOf(q) >= 0;
+      return (u.fullName + ' ' + u.username + ' ' + u.rights.map(rightLabel).join(' ') + ' ' + (u.wasteSites || []).map(wsName).join(' ')).toLowerCase().indexOf(q) >= 0;
     });
     if(!rows.length){ $('list').innerHTML = '<div class="empty">ไม่พบบัญชี</div>'; return; }
     $('list').innerHTML = rows.map(function(u){
       var chips = '<span class="chip c-' + esc(u.role) + '">' + esc(TYPE[u.role] || u.role) + '</span>' +
         (u.rights.length ? u.rights.map(function(r){ return '<span class="chip c-' + esc(r.role) + '">' + esc(rightLabel(r)) + '</span>'; }).join('')
-                         : '<span class="chip">ไม่มีสิทธิ์ลงนาม</span>');
+                         : '<span class="chip">ไม่มีสิทธิ์ลงนาม</span>') + wsChip(u);
       return '<div class="u"><div class="u-main"><div class="u-name">' + esc(u.fullName) + (u.self ? ' <span class="chip">บัญชีของคุณ</span>' : '') + '</div>' +
         '<div class="u-user">' + esc(u.username) + (u.lastLogin ? ' · เข้าระบบล่าสุด ' + esc(u.lastLogin) : ' · ยังไม่เคยเข้าระบบ') + '</div>' +
         '<div class="chips">' + chips + '</div></div><div class="u-btns">' +
         '<button type="button" class="btn2" data-edit="' + u.id + '">แก้ไข</button>' +
         (u.self ? '' : '<button type="button" class="btn2 danger" data-del="' + u.id + '">ลบ</button>') + '</div></div>';
     }).join('');
+  }
+  function wsName(id){ var p = (data.wasteProjects || []).find(function(x){ return x.id === id; }); return p ? p.name : ('#' + id); }
+  function wsChip(u){
+    if(u.role === 'admin' || u.role === 'checklist' || u.role === 'signer') return '';
+    var ids = u.wasteSites || [];
+    if(!ids.length) return '<span class="chip c-ws">ขยะ: ทุกไซต์</span>';
+    var names = ids.map(wsName);
+    return '<span class="chip c-ws" title="' + esc(names.join(', ')) + '">ขยะ: ' + esc(names.length <= 2 ? names.join(', ') : names.length + ' ไซต์') + '</span>';
+  }
+  function renderWs(){
+    var show = form.type === 'staff';
+    $('wsSec').classList.toggle('hidden', !show);
+    if(!show) return;
+    var list = data.wasteProjects || [];
+    $('wsList').innerHTML = list.length ? list.map(function(p){
+      return '<label><input type="checkbox" data-ws="' + p.id + '"' + (form.ws.indexOf(p.id) >= 0 ? ' checked' : '') + '><span>' + esc(p.name) + '</span></label>';
+    }).join('') : '<div class="note">ยังไม่มีโครงการในระบบขยะ</div>';
+    $('wsNote').textContent = form.ws.length
+      ? 'เลือกแล้ว ' + form.ws.length + ' ไซต์ — เห็น/บันทึก/ตรวจบิล/ออก PDF ได้เฉพาะไซต์ที่ติ๊ก'
+      : 'ไม่ติ๊ก = เห็นทุกไซต์ · ติ๊กแล้วจะเห็น/บันทึก/ตรวจบิล/ออก PDF ได้เฉพาะไซต์ที่ติ๊ก';
   }
   function renderPins(){
     $('pins').innerHTML = data.pins.length ? data.pins.map(function(p){
@@ -238,6 +268,7 @@
       ? 'คนเดียวใส่ได้หลายโครงการ · กด × เพื่อเอาสิทธิ์ออก'
       : 'ไม่ใส่ = ลงนามไม่ได้ · คนเดียวใส่ได้หลายโครงการ';
     $('rSite').disabled = $('rRole').value === 'MASTER';
+    renderWs();
   }
   function openEd(u){
     cur = u || null;
@@ -247,7 +278,8 @@
     $('fPw').value = '';
     $('fPwLabel').textContent = u ? 'รหัสผ่านใหม่ (เว้นว่าง = ใช้รหัสเดิม)' : 'รหัสผ่าน (อย่างน้อย 6 ตัว)';
     $('fPw').disabled = !!(u && u.role === 'admin' && !u.self);
-    form = { type: u ? u.role : 'checklist', rights: u ? u.rights.map(function(r){ return { role:r.role, siteCode:r.siteCode }; }) : [], typeTouched: !!u };
+    form = { type: u ? u.role : 'checklist', rights: u ? u.rights.map(function(r){ return { role:r.role, siteCode:r.siteCode }; }) : [], typeTouched: !!u,
+             ws: u && u.wasteSites ? u.wasteSites.slice() : [] };
     $('rRole').value = 'GM'; $('rSite').value = '';
     $('edErr').textContent = '';
     renderForm();
@@ -265,6 +297,13 @@
     form.type = el.getAttribute('data-type'); form.typeTouched = true; renderForm();
   });
   $('rRole').addEventListener('change', renderForm);
+  $('wsList').addEventListener('change', function(e){
+    var c = e.target.closest('[data-ws]'); if(!c) return;
+    var id = Number(c.getAttribute('data-ws'));
+    form.ws = form.ws.filter(function(x){ return x !== id; });
+    if(c.checked) form.ws.push(id);
+    renderWs();
+  });
   $('rAdd').addEventListener('click', function(){
     var role = $('rRole').value, site = role === 'MASTER' ? '' : $('rSite').value;
     if(form.rights.some(function(r){ return r.role === role && r.siteCode === site; })){ $('edErr').textContent = 'มีสิทธิ์นี้อยู่แล้ว'; return; }
@@ -282,7 +321,7 @@
 
   $('edSave').addEventListener('click', function(){
     var req = { id: cur ? cur.id : null, username: $('fUser').value.trim(), fullName: $('fName').value.trim(),
-      password: $('fPw').value, accountRole: form.type, rights: form.rights };
+      password: $('fPw').value, accountRole: form.type, rights: form.rights, wasteSites: form.type === 'staff' ? form.ws : [] };
     if(!cur && !/^[A-Za-z0-9._-]{3,50}$/.test(req.username)){ $('edErr').textContent = 'ชื่อผู้ใช้ต้องเป็นภาษาอังกฤษ/ตัวเลข 3–50 ตัว (ใช้ . _ - ได้)'; $('fUser').focus(); return; }
     if(!req.fullName){ $('edErr').textContent = 'กรุณาพิมพ์ชื่อ-นามสกุล'; $('fName').focus(); return; }
     if(!cur && req.password.length < 6){ $('edErr').textContent = 'รหัสผ่านต้องยาวอย่างน้อย 6 ตัว'; $('fPw').focus(); return; }
